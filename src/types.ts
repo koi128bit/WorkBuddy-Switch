@@ -491,10 +491,19 @@ export interface Bridge {
   ): Promise<void>;
   launchClient(): Promise<void>;
   onChange(callback: () => void): () => void;
-  startLogin(provider?: Provider): Promise<{ id: string; expiresAt: number }>;
-  pollLogin(id: string, provider?: Provider): Promise<{ done: boolean }>;
+  startLogin(provider?: Provider): Promise<LoginTicket>;
+  pollLogin(id: string, provider?: Provider): Promise<
+    { done: boolean; mode?: "web" } |
+    { done: false; mode: "desktop"; account: Pick<Account, "id" | "nickname"> | null; expired: boolean; readError?: string }
+  >;
   openLogin(id: string, provider?: Provider): Promise<void>;
+  confirmDesktopLogin(id: string, accountId: string, provider?: Provider): Promise<void>;
   cancelLogin(id: string, provider?: Provider): Promise<void>;
+}
+export interface LoginTicket {
+  id: string;
+  expiresAt: number;
+  mode?: "web" | "desktop";
 }
 export interface ApiConfig {
   port: number;

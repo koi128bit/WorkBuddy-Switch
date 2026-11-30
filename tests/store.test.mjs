@@ -6,6 +6,7 @@ import os from "node:os";
 import { Store } from "../desktop/store.mjs";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { parseAuth } from "../desktop/auth.mjs";
+import { Login } from "../desktop/login.mjs";
 import { decodeBackup } from "../desktop/backup.mjs";
 
 const auth = (id) =>
@@ -81,6 +82,46 @@ async function fixture(t) {
     },
   };
 }
+test("client reauthorization saves only the confirmed unexpired identity and preserves account metadata", async (t) => {
+  const { store } = await fixture(t);
+  await store.capture(parseAuth(auth("a")));
+  await store.editAccount("a", { nickname: "工作", favorite: true, note: "保留备注" });
+  const login = new Login(async () => Response.json({
+    code: 10001, message: "login auth route must be requested via top-level navigation",
+  }, { status: 400 }));
+  const ticket = await login.start();
+  const expired = JSON.parse(auth("a"));
+  expired.auth.expiresAt = new Date(Date.now() - 60000).toISOString();
+  await fs.writeFile(store.paths.auth, JSON.stringify(expired));
+  assert.equal((await login.desktopStatus(ticket.id, store)).expired, true);
+  await assert.rejects(login.confirmDesktop(ticket.id, "a", store), /过期/);
+  await fs.writeFile(store.paths.auth, auth("b"));
+  await assert.rejects(login.confirmDesktop(ticket.id, "a", store), /已变化/);
+  const fresh = JSON.parse(auth("a"));
+  fresh.auth.accessToken = { $wbEncrypted: 1, envelope: "fixture-private-envelope" };
+  await fs.writeFile(store.paths.auth, JSON.stringify(fresh));
+  const status = await login.desktopStatus(ticket.id, store);
+  assert.deepEqual(status.account, { id: "a", nickname: "Account a" });
+  assert.ok(!JSON.stringify(status).includes("envelope"));
+  assert.equal(status.expired, false);
+  await login.confirmDesktop(ticket.id, "a", store);
+  assert.equal(store.records.length, 1);
+  assert.equal(store.records[0].profile.nickname, "工作");
+  assert.equal(store.records[0].profile.favorite, true);
+  assert.equal(store.records[0].profile.note, "保留备注");
+  assert.equal(store.document("a").protectedToken, true);
+  assert.equal(store.apiDocument("a").token, "test-secret-a");
+  await assert.rejects(login.confirmDesktop(ticket.id, "a", store), /过期/);
+
+  await store.removeAccount("a");
+  const added = await login.start();
+  await login.confirmDesktop(added.id, "a", store);
+  assert.equal(store.records.length, 1);
+  assert.equal(store.records[0].apiEncrypted, undefined);
+  assert.equal(store.apiDocument("a").protectedToken, true);
+  assert.ok(!store.apiDocument("a").token);
+});
+
 test("desktop zero-credit switching is opt-in, requires fresh successful balances and respects in-flight work", async (t) => {
   const f = await fixture(t);
   await f.store.capture(parseAuth(auth("a")));
@@ -320,7 +361,7 @@ test("device-bound credentials cannot be mistaken for a portable backup", async 
     /本机加密凭据/,
   );
   await f.store.refreshQuotas();
-  assert.match(f.store.records[0].profile.quotaError, /添加账号.*网页登录/);
+  assert.match(f.store.records[0].profile.quotaError, /客户端加密快照.*需要.*独立网页登录授权/);
 });
 test("expired API authorization renews once and persists the fresh credential", async (t) => {
   const f = await fixture(t);

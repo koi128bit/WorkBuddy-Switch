@@ -55,6 +55,7 @@ import {
 import type {
   Account,
   BackupFile,
+  LoginTicket,
   Diagnostics,
   Session,
   Settings,
@@ -165,7 +166,7 @@ export function App() {
     [toast, setToast] = useState(""),
     [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const [taskPlan, setTaskPlan] = useState<TaskPlan | null>(null);
-  const [login, setLogin] = useState<{ id: string; expiresAt: number } | null>(
+  const [login, setLogin] = useState<(LoginTicket & { provider: Provider }) | null>(
     null,
   );
   const [edit, setEdit] = useState<Account | null>(null),
@@ -603,8 +604,8 @@ export function App() {
                       icon={Plus}
                       disabled={disabled}
                       onClick={() =>
-                        void run("发起网页登录", async () =>
-                          setLogin(await api.startLogin()),
+                        void run("添加账号", async () =>
+                          setLogin({ ...(await api.startLogin()), provider }),
                         )
                       }
                     >
@@ -922,15 +923,17 @@ export function App() {
       )}
       {login && (
         <LoginModal
+          key={login.id}
           ticket={login}
-          provider={provider}
+          provider={login.provider}
+          privacy={privacy}
           close={() => {
-            void api.cancelLogin(login.id);
+            void apiFor(login.provider).cancelLogin(login.id);
             setLogin(null);
           }}
           complete={() => {
             setLogin(null);
-            setToast("网页登录账号已保存");
+            setToast("账号已保存");
             void reload();
           }}
         />

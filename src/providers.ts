@@ -59,6 +59,7 @@ const loginMethods = new Set([
   "startLogin",
   "pollLogin",
   "openLogin",
+  "confirmDesktopLogin",
   "cancelLogin",
 ]);
 const cache = new Map<Provider, Bridge>();

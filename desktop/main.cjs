@@ -84,8 +84,8 @@ const links = {
   releases: "https://github.com/koi128bit/WorkBuddy-Switch/releases/latest",
   privacy:
     "https://github.com/koi128bit/WorkBuddy-Switch/blob/main/SECURITY.md",
-  license: "https://github.com/koi128bit/WorkBuddy-Switch/blob/v2.0.2/LICENSE",
-  notices: "https://github.com/koi128bit/WorkBuddy-Switch/blob/v2.0.2/NOTICE",
+  license: "https://github.com/koi128bit/WorkBuddy-Switch/blob/v2.0.3/LICENSE",
+  notices: "https://github.com/koi128bit/WorkBuddy-Switch/blob/v2.0.3/NOTICE",
   growth: "https://www.codebuddy.cn/profile/growth-center",
 };
 app.setName("WorkBuddy Switch");
@@ -651,11 +651,24 @@ async function start() {
     const login = loginFor(provider);
     return login.start(provider);
   });
-  handle("login-open", (id, provider = "workbuddy") =>
-    shell.openExternal(
-      loginFor(provider).require(string(id, 200), provider).url,
-    ),
-  );
+  handle("login-open", (id, provider = "workbuddy") => {
+    const ticket = loginFor(provider).require(string(id, 200), provider);
+    if (ticket.mode === "desktop") {
+      const target = scopedWorkBuddy(provider);
+      return target.exclusive(() => target.controller.launch());
+    }
+    return shell.openExternal(ticket.url);
+  });
+  handle("login-confirm-desktop", (id, accountId, provider = "workbuddy") => {
+    const login = loginFor(provider);
+    if (!Object.hasOwn(logins, provider))
+      throw new Error("请选择 WorkBuddy 客户端。");
+    return login.confirmDesktop(
+      string(id, 200),
+      string(accountId, 200),
+      scopedWorkBuddy(provider),
+    );
+  });
   handle("login-cancel", (id, provider = "workbuddy") => {
     const login = loginFor(provider);
     return logins[provider]
@@ -672,10 +685,15 @@ async function start() {
       const document = await (logins[provider]
         ? login.poll(id)
         : login.poll(provider, id));
-      if (!document) return { done: false };
-      await store.exclusive(async () => {
+      if (!document) {
+        if (logins[provider] && login.require(id).mode === "desktop")
+          return await login.desktopStatus(id, scopedWorkBuddy(provider));
+        return { done: false };
+      }
+      const target = logins[provider] ? scopedWorkBuddy(provider) : null;
+      await (target ?? store).exclusive(async () => {
         login.require(id, provider);
-        if (logins[provider]) await scopedWorkBuddy(provider).capture(document);
+        if (target) await target.capture(document);
         else await editorStore.saveCredential(provider, document);
       });
       if (logins[provider]) login.cancel(id);

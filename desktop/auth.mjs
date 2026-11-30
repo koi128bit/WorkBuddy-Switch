@@ -46,9 +46,12 @@ export function parseAuth(raw) {
 }
 
 function tokenExpiry(auth) {
-  const value = Number(
-    auth.expiresAt ?? auth.expireTime ?? auth.accessTokenExpiresAt,
-  );
+  const raw = auth.expiresAt ?? auth.expireTime ?? auth.accessTokenExpiresAt;
+  const value = Number(raw);
+  if (!Number.isFinite(value) && typeof raw === "string") {
+    const date = Date.parse(raw);
+    return Number.isFinite(date) ? date : null;
+  }
   if (!Number.isFinite(value) || value <= 0) return null;
   return value < 1e11 ? value * 1000 : value;
 }

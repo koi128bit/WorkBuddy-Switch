@@ -67,6 +67,7 @@ contextBridge.exposeInMainWorld("workbuddy", {
   startLogin: call("login-start"),
   pollLogin: call("login-poll"),
   openLogin: call("login-open"),
+  confirmDesktopLogin: call("login-confirm-desktop"),
   cancelLogin: call("login-cancel"),
   onChange(callback) {
     const listener = () => callback();

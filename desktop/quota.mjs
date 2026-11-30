@@ -133,7 +133,7 @@ export function workBuddyOrigin(document) {
 export async function fetchQuota(document, request = fetch) {
   if (!document.token)
     throw new Error(
-      "此登录凭据由 WorkBuddy 客户端加密，请点击「添加账号」完成官方网页登录授权后查询积分。",
+      "当前账号只有客户端加密快照。查询积分需要此账号有效的独立网页登录授权。",
     );
   const origin = apiOrigin(document);
   const options = (body) => ({
@@ -197,7 +197,7 @@ export async function fetchQuota(document, request = fetch) {
 export async function renewAuth(document, request = fetch) {
   const refreshToken = document.root.auth.refreshToken;
   if (typeof refreshToken !== "string" || !refreshToken)
-    throw new Error("登录授权已过期，请通过网页登录重新授权。");
+    throw new Error("登录授权已过期。请保留已保存的账号，点击「添加账号」重新登录。");
   let response;
   try {
     response = await request(
@@ -219,7 +219,7 @@ export async function renewAuth(document, request = fetch) {
   } catch {
     throw new Error("登录续期服务无法连接，请检查网络。");
   }
-  if (!response.ok) throw new Error("登录续期失败，请通过网页登录重新授权。");
+  if (!response.ok) throw new Error("登录续期失败。请保留已保存的账号，点击「添加账号」重新登录。");
   let data;
   try {
     data = await response.json();
@@ -232,7 +232,7 @@ export async function renewAuth(document, request = fetch) {
     typeof token !== "string" ||
     !token
   )
-    throw new Error("登录续期失败，请通过网页登录重新授权。");
+    throw new Error("登录续期失败。请保留已保存的账号，点击「添加账号」重新登录。");
   const auth = {
     ...document.root.auth,
     ...data.data,

@@ -53,7 +53,7 @@ const message = (body, document) => {
 export async function requestReward(document, endpoint, method, body, request) {
   if (!document.token)
     throw new RewardError(
-      "此账号使用本机加密凭据，请点击「添加账号」完成官方网页登录授权后领取积分。",
+      "当前账号只有客户端加密快照。领取积分需要此账号有效的独立网页登录授权。",
       "credential",
     );
   const domain =

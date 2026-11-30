@@ -242,6 +242,35 @@ try {
   assert.equal(JSON.stringify(apiInitial).includes("sk-wbs-"), false);
   assert.equal(initial.current.id, "isolated-fixture");
   assert.equal(initial.accounts.length, 0);
+  // Exercise the real IPC, vault and confirmation UI with the provider's #11 response.
+  await desktop.evaluate(({ net }) => {
+    const original = net.fetch;
+    net.fetch = function (url, options) {
+      if (String(url).startsWith("https://www.codebuddy.cn/v2/plugin/auth/state?")) {
+        net.fetch = original;
+        return Promise.resolve(Response.json({
+          code: 10001, msg: "login auth route must be requested via top-level navigation",
+        }, { status: 400 }));
+      }
+      return original.call(this, url, options);
+    };
+  });
+  const freshLogin = await fs.readFile(authFile, "utf8");
+  const expiredLogin = JSON.parse(freshLogin);
+  expiredLogin.auth.expiresAt = Date.now() - 60000;
+  await fs.writeFile(authFile, JSON.stringify(expiredLogin));
+  await page.getByRole("button", { name: "添加账号", exact: true }).click();
+  const clientDialog = page.getByRole("dialog", { name: "添加 WorkBuddy 账号" });
+  await expect(clientDialog).toContainText("登录已过期");
+  const confirmClient = clientDialog.getByRole("button", { name: "确认保存账号" });
+  await expect(confirmClient).toBeDisabled();
+  await fs.writeFile(authFile, freshLogin);
+  await expect(confirmClient).toBeEnabled();
+  assert.equal((await page.evaluate(() => window.workbuddy.snapshot())).accounts.length, 0);
+  await confirmClient.click();
+  await expect(clientDialog).not.toBeVisible();
+  assert.equal((await page.evaluate(() => window.workbuddy.snapshot())).accounts[0].id, "isolated-fixture");
+  await page.evaluate(() => window.workbuddy.removeAccount("isolated-fixture"));
   const bridgeDescriptor = await page.evaluate(() => {
     const descriptor = Object.getOwnPropertyDescriptor(
       window.workbuddy,
