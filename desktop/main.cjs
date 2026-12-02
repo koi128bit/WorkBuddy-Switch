@@ -84,8 +84,8 @@ const links = {
   releases: "https://github.com/koi128bit/WorkBuddy-Switch/releases/latest",
   privacy:
     "https://github.com/koi128bit/WorkBuddy-Switch/blob/main/SECURITY.md",
-  license: "https://github.com/koi128bit/WorkBuddy-Switch/blob/v2.0.3/LICENSE",
-  notices: "https://github.com/koi128bit/WorkBuddy-Switch/blob/v2.0.3/NOTICE",
+  license: "https://github.com/koi128bit/WorkBuddy-Switch/blob/v2.0.4/LICENSE",
+  notices: "https://github.com/koi128bit/WorkBuddy-Switch/blob/v2.0.4/NOTICE",
   growth: "https://www.codebuddy.cn/profile/growth-center",
 };
 app.setName("WorkBuddy Switch");

@@ -1,5 +1,10 @@
 # 更新日志
 
+## 2.0.4 · 2026-12-02
+
+- 修复 macOS 上 WorkBuddy 更新应用标识后，切换账号时提示「WorkBuddy 未能正常退出」的问题。Switch 现在从选定的 WorkBuddy.app 读取实际标识，确认客户端退出后再继续切换。感谢 arjuntam 提交修复。[PR #12](https://github.com/koi128bit/WorkBuddy-Switch/pull/12)
+- macOS 安装包已加入自动化权限说明。退出请求被拒绝、超时或找不到应用时，Switch 会给出相应的处理提示。
+
 ## 2.0.3 · 2026-11-30
 
 - 修复 WorkBuddy 账号过期后重新添加出现「网页登录服务暂不可用（HTTP 400）」的问题。官方服务要求顶层页面登录时，应用引导用户在 WorkBuddy 桌面端完成授权，回到 Switch 核对账号并保存。[问题 #11](https://github.com/koi128bit/WorkBuddy-Switch/issues/11)
