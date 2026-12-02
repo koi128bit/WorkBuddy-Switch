@@ -1,4 +1,5 @@
 import path from "node:path";
+import { requestMacQuit } from "./mac-quit.mjs";
 import os from "node:os";
 import fs from "node:fs/promises";
 import net from "node:net";
@@ -27,9 +28,11 @@ export class WorkBuddyController {
       home = os.homedir(),
       env = process.env,
       provider = "workbuddy",
+      run = exec,
     } = {},
   ) {
     this.settings = settings;
+    this.run = run;
     this.platform = platform;
     this.home = home;
     this.env = env;
@@ -177,11 +180,7 @@ export class WorkBuddyController {
     if (!active.length) return false;
     try {
       if (this.platform === "darwin")
-        await exec(
-          "/usr/bin/osascript",
-          ["-e", `tell application id "${this.definition.bundle}" to quit`],
-          { timeout: 10000 },
-        );
+        await requestMacQuit(executable, this.run);
       else if (this.platform === "linux") {
         for (const item of active.filter(
           (item) => !/(^|\s)--type(?:=|\s)/.test(item.command),
@@ -198,7 +197,8 @@ export class WorkBuddyController {
             windowsHide: true,
             timeout: 8000,
           });
-    } catch {
+    } catch (error) {
+      if (this.platform === "darwin") throw error;
       throw new Error("WorkBuddy 未能正常退出，请手动关闭后重试。");
     }
     for (let i = 0; i < 30; i++) {
@@ -312,3 +312,4 @@ export class WorkBuddyController {
     }
   }
 }
+
