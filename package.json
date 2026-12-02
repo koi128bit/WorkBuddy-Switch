@@ -77,7 +77,11 @@
       "minimumSystemVersion": "13.0",
       "identity": "-",
       "hardenedRuntime": true,
-      "gatekeeperAssess": false
+      "gatekeeperAssess": false,
+      "entitlements": "assets/entitlements.mac.plist",
+      "extendInfo": {
+        "NSAppleEventsUsageDescription": "账号切换前，请求正常退出 WorkBuddy，以保护登录信息和正在运行的任务。"
+      }
     },
     "dmg": {
       "title": "WorkBuddy Switch ${version}",
@@ -149,3 +153,4 @@
     }
   }
 }
+
