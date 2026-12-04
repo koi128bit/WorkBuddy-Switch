@@ -1,5 +1,10 @@
 # 更新日志
 
+## 2.0.5 · 2026-12-04
+
+- 修复 WorkBuddy 国内版点击「添加账号」直接进入客户端快照的问题。网页登录遇到官方限制时会显示具体阶段，并提供重试和手动选择快照的入口。感谢 oneyh 提供复现步骤。[问题 #13](https://github.com/koi128bit/WorkBuddy-Switch/issues/13)
+- 已有快照的账号可以从同账号、同地区的加密备份恢复有效网页授权，保留现有快照、备注和收藏。只有快照时，可打开官方成长中心签到和领积分。
+
 ## 2.0.4 · 2026-12-02
 
 - 修复 macOS 上 WorkBuddy 更新应用标识后，切换账号时提示「WorkBuddy 未能正常退出」的问题。Switch 现在从选定的 WorkBuddy.app 读取实际标识，确认客户端退出后再继续切换。感谢 arjuntam 提交修复。[PR #12](https://github.com/koi128bit/WorkBuddy-Switch/pull/12)
