@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import { parseAuth } from "./auth.mjs";
 import { clientDefinition } from "./client-registry.mjs";
 
-class TopLevelLoginRequired extends Error {}
+class TopLevelLoginRequired extends Error {
+  constructor(stage) {
+    super("官方服务要求在浏览器顶层页面完成登录。");
+    this.stage = stage;
+  }
+}
 
 function expired(document) {
   return document.tokenExpiresAt !== null && document.tokenExpiresAt <= Date.now();
@@ -32,7 +37,7 @@ export class Login {
     if (this.definition.product !== "workbuddy")
       throw new Error("请选择 WorkBuddy 客户端。");
   }
-  async json(url, options = {}) {
+  async json(stage, url, options = {}) {
     let response;
     try {
       response = await this.request(url, {
@@ -56,7 +61,7 @@ export class Login {
           /^login auth route must be requested via top-level navigation[.!]?$/i.test(
             String(body?.message ?? body?.msg ?? "").trim(),
           )
-        ) throw new TopLevelLoginRequired();
+        ) throw new TopLevelLoginRequired(stage);
       }
       throw new Error(`网页登录服务暂不可用（HTTP ${response.status}）。`);
     }
@@ -66,34 +71,63 @@ export class Login {
       throw new Error("网页登录服务返回了未知数据。");
     }
   }
-  async start() {
-    const origin = this.definition.origin;
-    const ticket = { id: randomUUID(), expiresAt: Date.now() + 300000 };
-    this.ticket = ticket;
+  start() {
+    const id = randomUUID(), expiresAt = Date.now() + 300000;
+    this.ticket = { id, expiresAt, mode: "web" };
+    return { id, expiresAt, mode: "web" };
+  }
+  blockWeb(ticket, stage) {
+    this.ensureCurrent(ticket);
+    this.ticket = { id: ticket.id, expiresAt: ticket.expiresAt, mode: "web-blocked", stage };
+    return { mode: "web-blocked", stage };
+  }
+  async openWeb(id, openBrowser) {
+    const ticket = this.require(id);
+    if (ticket.mode === "desktop" || ticket.opening)
+      throw new Error("当前请求无法再次打开网页登录。");
+    ticket.opening = true;
     try {
-      const response = await this.json(
-        `${origin}/v2/plugin/auth/state?platform=${this.definition.oauthPlatform}`,
-        { method: "POST", body: "{}" },
-      );
-      this.require(ticket.id);
-      const state = response.data?.state;
-      if (typeof state !== "string" || !state || state.length > 500)
-        throw new Error("登录服务未返回有效授权请求。");
-      ticket.url = officialLoginURL(
-        response.data.authUrl || response.data.auth_url || response.data.url ||
-          `${origin}/login?state=${encodeURIComponent(state)}`,
-        this.definition.id,
-      );
-      ticket.state = state;
-    } catch (error) {
-      if (!(error instanceof TopLevelLoginRequired)) {
-        this.cancel(ticket.id);
-        throw error;
+      if (!ticket.url) {
+        const { origin, oauthPlatform } = this.definition;
+        const response = await this.json(
+          "state", `${origin}/v2/plugin/auth/state?platform=${oauthPlatform}`,
+          { method: "POST", body: "{}" },
+        );
+        this.ensureCurrent(ticket);
+        const state = response.data?.state;
+        if (typeof state !== "string" || !state || state.length > 500)
+          throw new Error("登录服务未返回有效授权请求。");
+        const fallback = new URL("/login", origin);
+        fallback.search = new URLSearchParams({ platform: oauthPlatform, state }).toString();
+        ticket.url = officialLoginURL(
+          response.data.authUrl || response.data.auth_url || response.data.url || fallback.href,
+          this.definition.id,
+        );
+        ticket.state = state;
       }
-      this.require(ticket.id);
-      ticket.mode = "desktop";
+      try {
+        await openBrowser(ticket.url);
+      } catch {
+        throw new Error("系统浏览器未能打开官方登录页，请检查默认浏览器后重试。");
+      }
+      this.ensureCurrent(ticket);
+      ticket.mode = "web";
+      ticket.opened = true;
+      delete ticket.stage;
+      return { mode: "web" };
+    } catch (error) {
+      if (error instanceof TopLevelLoginRequired)
+        return this.blockWeb(ticket, error.stage);
+      throw error;
+    } finally {
+      ticket.opening = false;
     }
-    return { id: ticket.id, expiresAt: ticket.expiresAt, mode: ticket.mode ?? "web" };
+  }
+  chooseDesktop(id) {
+    const ticket = this.require(id);
+    if (ticket.mode !== "web-blocked" || ticket.opening)
+      throw new Error("请先确认网页登录状态，再选择客户端快照。");
+    this.ticket = { id, expiresAt: ticket.expiresAt, mode: "desktop" };
   }
   require(id) {
     if (
@@ -107,23 +141,32 @@ export class Login {
   cancel(id) {
     if (this.ticket?.id === id) this.ticket = null;
   }
+  ensureCurrent(ticket) {
+    if (this.require(ticket.id) !== ticket)
+      throw new Error("登录方式已变更，请重新确认。");
+  }
   async poll(id) {
     const ticket = this.require(id);
-    if (ticket.mode === "desktop") return null;
+    if (ticket.mode !== "web" || !ticket.opened || ticket.opening) return null;
     try {
       return await this.pollWeb(ticket);
     } catch (error) {
-      if (!(error instanceof TopLevelLoginRequired)) throw error;
-      this.require(id);
-      this.ticket = { id, expiresAt: ticket.expiresAt, mode: "desktop" };
-      return null;
+      if (error instanceof TopLevelLoginRequired) {
+        this.blockWeb(ticket, error.stage);
+        return null;
+      }
+      if (this.ticket === ticket)
+        this.ticket = { id, expiresAt: ticket.expiresAt, mode: "web" };
+      throw error;
     }
   }
   async pollWeb(ticket) {
     const origin = this.definition.origin;
     const response = await this.json(
+      "token",
       `${origin}/v2/plugin/auth/token?state=${encodeURIComponent(ticket.state)}`,
     );
+    this.ensureCurrent(ticket);
     const data = response.data;
     const token = data?.accessToken ?? data?.access_token;
     if (typeof token !== "string" || !token) {
@@ -146,6 +189,7 @@ export class Login {
     )
       throw new Error("登录凭据的服务域名不匹配，已停止保存。");
     const responseProfile = await this.json(
+      "account",
       `${origin}/v2/plugin/login/account?state=${encodeURIComponent(ticket.state)}`,
       { headers: { Authorization: `Bearer ${token}`, "X-Domain": domain } },
     );
@@ -168,7 +212,7 @@ export class Login {
         allAccounts: [responseProfile.data],
       }),
     );
-    this.require(ticket.id);
+    this.ensureCurrent(ticket);
     return document;
   }
   async desktopAccount(id, store) {

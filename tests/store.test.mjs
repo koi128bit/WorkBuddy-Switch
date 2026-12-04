@@ -7,7 +7,8 @@ import { Store } from "../desktop/store.mjs";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { parseAuth } from "../desktop/auth.mjs";
 import { Login } from "../desktop/login.mjs";
-import { decodeBackup } from "../desktop/backup.mjs";
+import { decodeBackup, encodeBackup } from "../desktop/backup.mjs";
+import { fixture as gatewayFixture } from "./helpers/api-fixture.mjs";
 
 const auth = (id) =>
   JSON.stringify({
@@ -90,6 +91,8 @@ test("client reauthorization saves only the confirmed unexpired identity and pre
     code: 10001, message: "login auth route must be requested via top-level navigation",
   }, { status: 400 }));
   const ticket = await login.start();
+  await login.openWeb(ticket.id, () => assert.fail());
+  login.chooseDesktop(ticket.id);
   const expired = JSON.parse(auth("a"));
   expired.auth.expiresAt = new Date(Date.now() - 60000).toISOString();
   await fs.writeFile(store.paths.auth, JSON.stringify(expired));
@@ -115,6 +118,8 @@ test("client reauthorization saves only the confirmed unexpired identity and pre
 
   await store.removeAccount("a");
   const added = await login.start();
+  await login.openWeb(added.id, () => assert.fail());
+  login.chooseDesktop(added.id);
   await login.confirmDesktop(added.id, "a", store);
   assert.equal(store.records.length, 1);
   assert.equal(store.records[0].apiEncrypted, undefined);
@@ -296,6 +301,79 @@ test("duplicate portable import keeps existing account and rejects identity mism
   await f.store.editAccount("a", { nickname: "Preserved" });
   assert.equal(await f.store.importAccounts(backup, "secure-password"), 0);
   assert.equal(f.store.records[0].profile.nickname, "Preserved");
+});
+for (const source of ["web login", "encrypted backup"]) {
+  test(`${source} restores rewards and API authorization without replacing the desktop snapshot`, async (t) => {
+    const { store } = await fixture(t);
+    const client = JSON.parse(auth("a"));
+    client.auth.accessToken = { $wbEncrypted: 1, envelope: "device-fixture-only" };
+    await fs.writeFile(store.paths.auth, JSON.stringify(client));
+    await store.captureCurrent();
+    await store.editAccount("a", { nickname: "现有账号", note: "本机备注", favorite: true });
+    const original = store.records[0].encrypted;
+    assert.equal((await store.snapshot()).accounts[0].hasWebAuthorization, false);
+    const api = await gatewayFixture(t);
+    api.stores.set("workbuddy", store);
+    const gatewayAccount = () => api.gateway.accounts().find(row => row.provider === "workbuddy" && row.id === "a");
+    assert.equal(gatewayAccount().available, false);
+    const raw = auth("a");
+    const backup = encodeBackup([{ profile: { id: "a" }, raw }], "test-backup-password");
+    if (source === "web login") await store.saveWebAuthorization(parseAuth(raw));
+    else assert.equal(await store.importAccounts(backup, "test-backup-password"), 0);
+    const granted = store.records[0].apiEncrypted;
+    assert.ok(granted);
+    await store.importAccounts(backup, "test-backup-password");
+    assert.equal(store.records[0].apiEncrypted, granted);
+    assert.equal(store.records.length, 1);
+    assert.equal(store.records[0].encrypted, original);
+    assert.equal(store.apiDocument("a").token, "test-secret-a");
+    assert.equal(gatewayAccount().available, true);
+    const response = await api.send();
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).choices[0].message.content, "private-reply");
+    assert.equal(api.calls.at(-1).options.headers.Authorization, "Bearer test-secret-a");
+    assert.deepEqual(JSON.parse(await fs.readFile(store.paths.auth, "utf8")), client);
+    const service = rewardServer(store);
+    await store.refreshQuotas("a");
+    assert.equal(store.records[0].profile.quota.remaining, 10);
+    const claims = await store.claimRewards(["a"]);
+    assert.equal(claims.failed, 0);
+    assert.equal(claims.claimed, 2);
+    assert.equal(service.stateFor("a").checkedIn, true);
+    assert.equal(service.stateFor("a").travel, "idle");
+    const snapshot = await store.snapshot();
+    const [account] = snapshot.accounts;
+    assert.ok(account.hasWebAuthorization && account.protectedToken && account.favorite);
+    assert.equal(account.nickname, "现有账号");
+    assert.equal(account.note, "本机备注");
+    assert.ok(!JSON.stringify(snapshot).includes("test-secret-a"));
+  });
+}
+
+test("a mismatched or expired backup cannot attach a grant or partially import accounts", async (t) => {
+  const { store } = await fixture(t);
+  const device = JSON.parse(auth("a"));
+  device.auth.accessToken = { $wbEncrypted: 1, envelope: "fixture" };
+  await store.capture(parseAuth(JSON.stringify(device)));
+  const secret = "test-backup-password";
+  for (const [patch, message] of [
+    [{ domain: "www.workbuddy.ai" }, /地区/],
+    [{ domain: "invalid.example" }, /域名/],
+    [{ expiresAt: Date.now() - 1000 }, /过期/],
+  ]) {
+    const grant = JSON.parse(auth("a"));
+    Object.assign(grant.auth, patch);
+    const backup = encodeBackup([
+      { profile: { id: "b" }, raw: auth("b") },
+      { profile: { id: "a" }, raw: JSON.stringify(grant) },
+    ], secret);
+    await assert.rejects(store.importAccounts(backup, secret), message);
+    assert.deepEqual(store.records.map(row => row.profile.id), ["a"]);
+    assert.equal(store.records[0].apiEncrypted, undefined);
+  }
+  const wrong = encodeBackup([{ profile: { id: "a" }, raw: auth("b") }], secret);
+  await assert.rejects(store.importAccounts(wrong, secret), /身份/);
+  assert.equal(store.records[0].apiEncrypted, undefined);
 });
 test("overlapping account mutations are rejected", async (t) => {
   const f = await fixture(t);

@@ -170,7 +170,7 @@ export function App() {
     null,
   );
   const [edit, setEdit] = useState<Account | null>(null),
-    [transfer, setTransfer] = useState<"import" | "export" | null>(null);
+    [transfer, setTransfer] = useState<{ mode: "import" | "export"; provider: Provider } | null>(null);
   const [period, setPeriod] = useState("7"),
     [usageAccount, setUsageAccount] = useState("");
   const [customStart, setCustomStart] = useState(localDay),
@@ -720,7 +720,7 @@ export function App() {
               disabled={disabled}
               switchTo={switchTo}
               edit={setEdit}
-              transfer={setTransfer}
+              transfer={(mode) => setTransfer({ mode, provider })}
               run={run}
               selected={selected}
               setSelected={setSelectedAccounts}
@@ -773,7 +773,7 @@ export function App() {
               disabled={disabled}
               save={saveSettings}
               run={run}
-              transfer={setTransfer}
+              transfer={(mode) => setTransfer({ mode, provider })}
             />
           )}
         </div>
@@ -927,6 +927,11 @@ export function App() {
           ticket={login}
           provider={login.provider}
           privacy={privacy}
+          restoreBackup={() => {
+            void apiFor(login.provider).cancelLogin(login.id);
+            setTransfer({ mode: "import", provider: login.provider });
+            setLogin(null);
+          }}
           close={() => {
             void apiFor(login.provider).cancelLogin(login.id);
             setLogin(null);
@@ -957,21 +962,22 @@ export function App() {
       )}
       {transfer && (
         <TransferModal
-          mode={transfer}
+          mode={transfer.mode}
           disabled={disabled}
           close={() => setTransfer(null)}
           submit={(password) =>
             void run(
-              transfer === "export" ? "导出备份" : "导入备份",
+              transfer.mode === "export" ? "导出备份" : "导入备份",
               async () => {
+                const scoped = apiFor(transfer.provider);
                 const result =
-                  transfer === "export"
-                    ? await api.exportAccounts(password)
-                    : await api.importAccounts(password);
+                  transfer.mode === "export"
+                    ? await scoped.exportAccounts(password)
+                    : await scoped.importAccounts(password);
                 if (result !== false && result !== null) setTransfer(null);
                 return result;
               },
-              transfer === "export" ? "加密备份已导出" : "账号备份已导入",
+              transfer.mode === "export" ? "加密备份已导出" : "账号备份已导入",
             )
           }
         />
@@ -1635,7 +1641,7 @@ function TransferModal({
         <span>
           {mode === "export"
             ? "请妥善保管密码，遗忘后无法恢复。备份包含登录凭据，请勿公开分享。"
-            : "仅导入新版 .wbsbackup 加密备份。已存在的账号不会被覆盖。"}
+            : "选择 .wbsbackup 加密备份。已有账号仅存客户端快照时，会补充同一账号的网页授权，并保留快照、备注和收藏。"}
         </span>
       </div>
     </Modal>

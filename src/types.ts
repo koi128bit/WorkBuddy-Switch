@@ -142,6 +142,7 @@ export interface Account {
   quota: Quota | null;
   quotaError: string | null;
   protectedToken?: boolean;
+  hasWebAuthorization?: boolean;
   rewards?: RewardState | null;
   automaticRewards?: boolean;
   travelLocationId?: string;
@@ -494,9 +495,11 @@ export interface Bridge {
   startLogin(provider?: Provider): Promise<LoginTicket>;
   pollLogin(id: string, provider?: Provider): Promise<
     { done: boolean; mode?: "web" } |
+    ({ done: false } & WebLoginBlocked) |
     { done: false; mode: "desktop"; account: Pick<Account, "id" | "nickname"> | null; expired: boolean; readError?: string }
   >;
-  openLogin(id: string, provider?: Provider): Promise<void>;
+  openLogin(id: string, provider?: Provider): Promise<void | { mode: "web" } | WebLoginBlocked>;
+  chooseDesktopLogin(id: string, provider?: Provider): Promise<void>;
   confirmDesktopLogin(id: string, accountId: string, provider?: Provider): Promise<void>;
   cancelLogin(id: string, provider?: Provider): Promise<void>;
 }
@@ -504,6 +507,10 @@ export interface LoginTicket {
   id: string;
   expiresAt: number;
   mode?: "web" | "desktop";
+}
+export interface WebLoginBlocked {
+  mode: "web-blocked";
+  stage: "state" | "token" | "account";
 }
 export interface ApiConfig {
   port: number;

@@ -44,6 +44,7 @@ test("WorkBuddy global login and quota never send authorization to a CN origin",
     };
   }, "workbuddy-global");
   const ticket = await login.start();
+  await login.openWeb(ticket.id, () => {});
   assert.equal((await login.poll(ticket.id)).id, "1");
   await fetchQuota(doc("www.workbuddy.ai"), async (url) => {
     assert.ok(url.startsWith("https://www.workbuddy.ai/"));

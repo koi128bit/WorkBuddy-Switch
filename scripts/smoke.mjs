@@ -242,7 +242,7 @@ try {
   assert.equal(JSON.stringify(apiInitial).includes("sk-wbs-"), false);
   assert.equal(initial.current.id, "isolated-fixture");
   assert.equal(initial.accounts.length, 0);
-  // Exercise the real IPC, vault and confirmation UI with the provider's #11 response.
+  // The domestic login service can require top-level navigation before it issues a link.
   await desktop.evaluate(({ net }) => {
     const original = net.fetch;
     net.fetch = function (url, options) {
@@ -260,6 +260,14 @@ try {
   expiredLogin.auth.expiresAt = Date.now() - 60000;
   await fs.writeFile(authFile, JSON.stringify(expiredLogin));
   await page.getByRole("button", { name: "添加账号", exact: true }).click();
+  const webDialog = page.getByRole("dialog", { name: "网页登录添加账号" });
+  await expect(webDialog.getByRole("button", { name: "使用客户端快照" })).toHaveCount(0);
+  await webDialog.getByRole("button", { name: "打开官方登录页" }).click();
+  await expect(webDialog).toContainText("申请官方登录链接");
+  await expect(webDialog).toContainText("HTTP 400");
+  await expect(webDialog.getByRole("button", { name: "打开官方成长中心" })).toBeVisible();
+  await expect(webDialog.getByRole("button", { name: "导入授权备份" })).toBeVisible();
+  await webDialog.getByRole("button", { name: "使用客户端快照" }).click();
   const clientDialog = page.getByRole("dialog", { name: "添加 WorkBuddy 账号" });
   await expect(clientDialog).toContainText("登录已过期");
   const confirmClient = clientDialog.getByRole("button", { name: "确认保存账号" });

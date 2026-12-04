@@ -8,14 +8,25 @@ const topLevelRequired = () => Response.json(
   { status: 400 },
 );
 
-test("a top-level navigation requirement selects the official desktop login and does not retry the route", async () => {
+test("opening Add Account leaves the browser flow idle until the user opens the official page", async () => {
   let calls = 0;
   const login = new Login(async () => { calls++; return topLevelRequired(); });
-  const ticket = await login.start();
-  assert.equal(ticket.mode, "desktop");
+  const ticket = login.start();
+  assert.equal(ticket.mode, "web");
+  assert.equal(await login.poll(ticket.id), null);
+  assert.equal(calls, 0);
+  await assert.rejects(login.desktopStatus(ticket.id, { active: () => assert.fail() }), /客户端登录/);
+  assert.throws(() => login.chooseDesktop(ticket.id), /状态/);
+
+  assert.deepEqual(await login.openWeb(ticket.id, () => assert.fail("no URL issued")), {
+    mode: "web-blocked", stage: "state",
+  });
   assert.equal(await login.poll(ticket.id), null);
   assert.equal(calls, 1);
-  assert.equal(login.require(ticket.id).url, undefined);
+  await assert.rejects(login.confirmDesktop(ticket.id, "fixture", {
+    exclusive: (fn) => fn(), active: () => assert.fail("user has not chosen a snapshot"),
+  }), /客户端登录/);
+  login.chooseDesktop(ticket.id);
   const store = { active: async () => null };
   assert.deepEqual(await login.desktopStatus(ticket.id, store), {
     done: false, mode: "desktop", account: null, expired: false,
@@ -26,41 +37,92 @@ test("a top-level navigation requirement selects the official desktop login and 
   await assert.rejects(login.desktopStatus(ticket.id, store), /过期/);
 });
 
-test("an unrelated HTTP error remains an error and does not authorize reading a desktop account", async () => {
-  for (const [status, body] of [[400, { code: 10001, msg: "bad request" }], [403, {}]]) {
+test("unrelated service errors remain retryable and cannot enable access to a desktop snapshot", async () => {
+  for (const [status, body] of [[400, { code: 10001, msg: "platform is empty" }], [403, {}]]) {
     const login = new Login(async () => Response.json(body, { status }));
-    await assert.rejects(login.start(), new RegExp("HTTP " + status));
-    assert.equal(login.ticket, null);
+    const ticket = login.start();
+    await assert.rejects(login.openWeb(ticket.id, () => assert.fail()), new RegExp("HTTP " + status));
+    assert.equal(login.require(ticket.id).mode, "web");
+    assert.throws(() => login.chooseDesktop(ticket.id));
   }
 });
 
-test("a navigation requirement at either web polling step switches the active ticket and discards the web state", async () => {
-  for (const atProfile of [false, true]) {
+test("token and account restrictions are distinguished; a user retry opens a newly issued authorization", async () => {
+  for (const stage of ["token", "account"]) {
     const responses = [Response.json({ data: { state: "fixture-state" } })];
-    if (atProfile) responses.push(Response.json({ data: { accessToken: "fixture-token" } }));
-    responses.push(topLevelRequired());
+    if (stage === "account") responses.push(Response.json({ data: { accessToken: "fixture-token" } }));
+    responses.push(topLevelRequired(), Response.json({ data: { state: "fresh" } }));
     const login = new Login(async () => responses.shift());
-    const ticket = await login.start();
-    assert.equal(ticket.mode, "web");
+    const ticket = login.start();
+    const pages = [];
+    await login.openWeb(ticket.id, (url) => pages.push(url));
     assert.equal(await login.poll(ticket.id), null);
-    assert.equal(login.require(ticket.id).mode, "desktop");
+    assert.equal(login.require(ticket.id).mode, "web-blocked");
+    assert.equal(login.require(ticket.id).stage, stage);
     assert.equal(login.require(ticket.id).state, undefined);
+    await login.poll(ticket.id);
+    assert.equal(responses.length, 1);
+    assert.deepEqual(await login.openWeb(ticket.id, (url) => pages.push(url)), { mode: "web" });
+    assert.equal(new URL(pages[1]).searchParams.get("state"), "fresh");
+    assert.equal(new URL(pages[1]).searchParams.get("platform"), "workbuddy");
     assert.equal(responses.length, 0);
   }
 });
 
-test("a cancelled poll cannot convert the next web login into a desktop login", async () => {
+test("a cancelled poll cannot mark its replacement web authorization as blocked", async () => {
   let finish;
   const login = new Login(async (_, options) => options.method === "POST"
     ? Response.json({ data: { state: "fixture-state" } })
     : new Promise(resolve => { finish = resolve; }));
-  const first = await login.start();
-  const oldPoll = login.poll(first.id);
+  const first = login.start();
+  await login.openWeb(first.id, () => {});
+  const pending = login.poll(first.id);
   login.cancel(first.id);
-  const next = await login.start();
+  const next = login.start();
+  await login.openWeb(next.id, () => {});
   finish(topLevelRequired());
-  await assert.rejects(oldPoll, /过期/);
-  assert.equal(login.require(next.id).state, "fixture-state");
+  await assert.rejects(pending, /过期/);
+  assert.equal(login.require(next.id).mode, "web");
+});
+
+test("a cancelled state request cannot open a browser and a failed browser launch cannot start polling", async () => {
+  let finish;
+  const pendingState = new Promise(resolve => { finish = resolve; });
+  const login = new Login(() => pendingState);
+  const ticket = login.start();
+  const opening = login.openWeb(ticket.id, () => assert.fail("cancelled browser launch"));
+  login.cancel(ticket.id);
+  finish(Response.json({ data: { state: "private-state" } }));
+  await assert.rejects(opening, /过期/);
+
+  let calls = 0;
+  const retry = new Login(async () => { calls++; return Response.json({ data: { state: "private-state" } }); });
+  const attempt = retry.start();
+  await assert.rejects(retry.openWeb(attempt.id, (url) => { throw new Error(url); }), {
+    message: "系统浏览器未能打开官方登录页，请检查默认浏览器后重试。",
+  });
+  assert.equal(await retry.poll(attempt.id), null);
+  await retry.openWeb(attempt.id, () => {});
+  assert.equal(calls, 1);
+});
+
+test("reopening the browser reuses a pending grant and a refused grant requires a fresh state", async () => {
+  const replies = [
+    { data: { state: "first" } }, { code: 11217 },
+    { code: 401 }, { data: { state: "second" } },
+  ];
+  const login = new Login(async () => Response.json(replies.shift()));
+  const ticket = login.start();
+  const pages = [];
+  const open = url => { pages.push(new URL(url).searchParams.get("state")); };
+  await login.openWeb(ticket.id, open);
+  await login.openWeb(ticket.id, open);
+  assert.equal(await login.poll(ticket.id), null);
+  await assert.rejects(login.poll(ticket.id), /失效或被拒绝/);
+  assert.equal(await login.poll(ticket.id), null);
+  await login.openWeb(ticket.id, open);
+  assert.deepEqual(pages, ["first", "first", "second"]);
+  assert.equal(replies.length, 0);
 });
 
 test("client protected credentials are preserved and recognized without guessing decryption keys", () => {
@@ -109,6 +171,7 @@ test("official login obtains identity in main process and supports cancellation"
   }));
   const ticket = await login.start();
   assert.ok(!JSON.stringify(ticket).includes("fixture-state"));
+  await login.openWeb(ticket.id, () => {});
   const document = await login.poll(ticket.id);
   assert.equal(document.id, "fixture-id");
   login.cancel(ticket.id);
@@ -124,5 +187,6 @@ test("unauthorized foreign-domain login cannot be saved", async () => {
         : { data: { accessToken: "fixture-token", domain: "attacker.test" } },
   }));
   const ticket = await login.start();
+  await login.openWeb(ticket.id, () => {});
   await assert.rejects(() => login.poll(ticket.id), /域名不匹配/);
 });

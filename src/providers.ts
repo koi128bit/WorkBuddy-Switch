@@ -59,6 +59,7 @@ const loginMethods = new Set([
   "startLogin",
   "pollLogin",
   "openLogin",
+  "chooseDesktopLogin",
   "confirmDesktopLogin",
   "cancelLogin",
 ]);

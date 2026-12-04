@@ -397,6 +397,9 @@ export function Accounts({
                 <h3>{account.nickname}</h3>
                 <small>{mask(account.id, state.settings.privacyMode)}</small>
                 {account.note && <p title={account.note}>{account.note}</p>}
+                {account.hasWebAuthorization === false && (
+                  <p>仅有客户端快照。使用「添加账号」完成同一账号的网页授权，或导入已有授权备份，可用于积分和 API。</p>
+                )}
               </div>
             </div>
             <div className="inspector-balance">

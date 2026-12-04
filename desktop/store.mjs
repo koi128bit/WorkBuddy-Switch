@@ -4,7 +4,7 @@ import { parseAuth, mergeAuth } from "./auth.mjs";
 import { defaults, validateSettings, resolvePaths } from "./settings.mjs";
 import { atomicWrite, readOptional, readBounded, exists } from "./files.mjs";
 import { encodeBackup, decodeBackup } from "./backup.mjs";
-import { fetchQuota, renewAuth } from "./quota.mjs";
+import { apiOrigin, fetchQuota, renewAuth } from "./quota.mjs";
 import { loadSessions, prepareSession, backupDatabase } from "./sessions.mjs";
 import { UsageScanner } from "./usage.mjs";
 import {
@@ -240,6 +240,27 @@ export class Store {
       record,
     ]);
     return profile;
+  }
+  isDeviceSnapshot(record) {
+    return record.profile.protectedToken ?? this.document(record.profile.id).protectedToken;
+  }
+  withWebAuthorization(record, document) {
+    if (document.id !== record.profile.id || !document.token)
+      throw new Error("网页授权与本机账号不匹配。");
+    apiOrigin(document);
+    return {
+      ...record,
+      apiEncrypted: this.encrypt(document.raw),
+      profile: { ...record.profile, protectedToken: true, quotaError: null },
+    };
+  }
+  async saveWebAuthorization(document) {
+    this.validateRegion(document);
+    if (!document.token) throw new Error("官方未返回独立的网页授权。");
+    const record = this.records.find((row) => row.profile.id === document.id);
+    if (!record || !this.isDeviceSnapshot(record)) return this.capture(document);
+    const updated = this.withWebAuthorization(record, document);
+    await this.saveRecords(this.records.map((row) => row === record ? updated : row));
   }
   captureCurrent() {
     return this.exclusive(async () => {
@@ -517,11 +538,10 @@ export class Store {
             ? {
                 ...record,
                 apiEncrypted: encrypted,
-                ...(record.profile.protectedToken ? {} : { encrypted }),
-                profile: {
-                  ...record.profile,
-                  tokenExpiresAt: document.tokenExpiresAt,
-                },
+                ...(record.profile.protectedToken ? {} : {
+                  encrypted,
+                  profile: { ...record.profile, tokenExpiresAt: document.tokenExpiresAt },
+                }),
               }
             : record,
         ),
@@ -1006,10 +1026,22 @@ export class Store {
   importAccounts(raw, password) {
     return this.exclusive(async () => {
       const records = decodeBackup(raw, password);
-      let next = [...this.records];
+      const next = [...this.records];
+      let restored = 0;
       for (const item of records) {
-        if (next.some((r) => r.profile.id === item.profile.id)) continue;
         const auth = this.validateRegion(parseAuth(item.raw));
+        const index = next.findIndex((r) => r.profile.id === auth.id);
+        if (index !== -1) {
+          const existing = next[index];
+          if (auth.token && !existing.apiEncrypted && this.isDeviceSnapshot(existing)) {
+            if (auth.tokenExpiresAt !== null && auth.tokenExpiresAt <= Date.now() &&
+                !(typeof auth.root.auth.refreshToken === "string" && auth.root.auth.refreshToken.trim()))
+              throw new Error("备份中的网页授权已过期，且缺少续期凭据。请选择更新的备份。");
+            next[index] = this.withWebAuthorization(existing, auth);
+            restored++;
+          }
+          continue;
+        }
         const profile = {
           id: auth.id,
           nickname: String(item.profile.nickname || auth.nickname).slice(0, 80),
@@ -1032,7 +1064,7 @@ export class Store {
       }
       const added = next.length - this.records.length;
       await this.saveRecords(next);
-      this.log(`已导入 ${added} 个新账号。`);
+      this.log(`已导入 ${added} 个新账号，已为 ${restored} 个已有账号补充网页授权。`);
       return added;
     });
   }
@@ -1123,7 +1155,11 @@ export class Store {
       };
     }
     return {
-      accounts: this.records.map((r) => r.profile),
+      accounts: this.records.map(({ profile, apiEncrypted }) => ({
+        ...profile,
+        hasWebAuthorization: apiEncrypted ? true :
+          typeof profile.protectedToken === "boolean" ? !profile.protectedToken : undefined,
+      })),
       current: active,
       settings: this.settings,
       paths: this.paths,

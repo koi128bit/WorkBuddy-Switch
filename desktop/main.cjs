@@ -652,12 +652,19 @@ async function start() {
     return login.start(provider);
   });
   handle("login-open", (id, provider = "workbuddy") => {
-    const ticket = loginFor(provider).require(string(id, 200), provider);
+    const login = loginFor(provider);
+    const ticket = login.require(string(id, 200), provider);
     if (ticket.mode === "desktop") {
       const target = scopedWorkBuddy(provider);
       return target.exclusive(() => target.controller.launch());
     }
+    if (logins[provider])
+      return login.openWeb(id, (url) => shell.openExternal(url));
     return shell.openExternal(ticket.url);
+  });
+  handle("login-choose-desktop", (id, provider = "workbuddy") => {
+    if (!Object.hasOwn(logins, provider)) throw new Error("请选择 WorkBuddy 客户端。");
+    return logins[provider].chooseDesktop(string(id, 200));
   });
   handle("login-confirm-desktop", (id, accountId, provider = "workbuddy") => {
     const login = loginFor(provider);
@@ -686,14 +693,19 @@ async function start() {
         ? login.poll(id)
         : login.poll(provider, id));
       if (!document) {
-        if (logins[provider] && login.require(id).mode === "desktop")
-          return await login.desktopStatus(id, scopedWorkBuddy(provider));
+        if (logins[provider]) {
+          const ticket = login.require(id);
+          if (ticket.mode === "web-blocked")
+            return { done: false, mode: ticket.mode, stage: ticket.stage };
+          if (ticket.mode === "desktop")
+            return await login.desktopStatus(id, scopedWorkBuddy(provider));
+        }
         return { done: false };
       }
       const target = logins[provider] ? scopedWorkBuddy(provider) : null;
       await (target ?? store).exclusive(async () => {
         login.require(id, provider);
-        if (target) await target.capture(document);
+        if (target) await target.saveWebAuthorization(document);
         else await editorStore.saveCredential(provider, document);
       });
       if (logins[provider]) login.cancel(id);
