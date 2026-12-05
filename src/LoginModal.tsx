@@ -14,10 +14,47 @@ type LoginProps = {
 };
 
 export function LoginModal(props: LoginProps) {
+  if (isWorkBuddy(props.provider)) return <WorkBuddyLoginModal {...props} />;
+  return <WebLoginModal {...props} />;
+}
+
+function WorkBuddyLoginModal(props: LoginProps) {
+  const { restoreBackup } = props;
   const [desktop, setDesktop] = useState(false);
+  const [ticket, setTicket] = useState(props.ticket);
+  const active = useRef<LoginTicket | null>(props.ticket);
+  const api = apiFor(props.provider);
+  const renew = async () => {
+    const previous = active.current;
+    if (!previous) throw new Error("本次登录已取消。");
+    const fresh = await api.startLogin();
+    if (active.current !== previous) {
+      await api.cancelLogin(fresh.id);
+      throw new Error("本次登录已取消。");
+    }
+    active.current = fresh;
+    setTicket(fresh);
+    return fresh;
+  };
+  const leave = (next: () => void) => {
+    const current = active.current;
+    active.current = null;
+    if (current) void api.cancelLogin(current.id);
+    next();
+  };
+  const step = {
+    ...props,
+    ticket,
+    complete: () => {
+      active.current = null;
+      props.complete();
+    },
+    close: () => leave(props.close),
+    restoreBackup: restoreBackup && (() => leave(restoreBackup)),
+  };
   return desktop
-    ? <DesktopLoginModal {...props} />
-    : <WebLoginModal {...props} onDesktop={() => setDesktop(true)} />;
+    ? <DesktopLoginModal {...step} />
+    : <WebLoginModal {...step} renew={renew} onDesktop={() => setDesktop(true)} />;
 }
 
 const loginStages = {
@@ -27,12 +64,14 @@ const loginStages = {
 } as const;
 
 function WebLoginModal({
-  ticket, provider, close, complete, restoreBackup, onDesktop,
-}: LoginProps & { onDesktop: () => void }) {
+  ticket, provider, close, complete, restoreBackup, renew, onDesktop,
+}: LoginProps & { renew?: () => Promise<LoginTicket>; onDesktop?: () => void }) {
   const api = apiFor(provider);
   const [blocked, setBlocked] = useState<WebLoginBlocked | null>(null);
+  const [attempts, setAttempts] = useState(0);
   const [waiting, setWaiting] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [action, setAction] = useState<"web" | "desktop" | "growth" | null>(null);
+  const busy = action !== null;
   const [expired, setExpired] = useState(false);
   const [failure, setFailure] = useState("");
   const completeRef = useRef(complete);
@@ -76,19 +115,28 @@ function WebLoginModal({
     };
   }, [ticket.id, api, waiting, expired]);
 
-  const run = async (action: () => Promise<void>) => {
-    setBusy(true);
+  const run = async (name: "web" | "desktop" | "growth", perform: () => Promise<void>) => {
+    setAction(name);
     setFailure("");
     try {
-      await action();
+      await perform();
     } catch (error) {
       setFailure((error as Error).message);
     } finally {
-      setBusy(false);
+      setAction(null);
     }
   };
   const openWeb = async () => {
-    const result = await api.openLogin(ticket.id);
+    let attempt = ticket;
+    const timedOut = Date.now() >= ticket.expiresAt;
+    if (!waiting || timedOut) setAttempts(count => count + 1);
+    if (renew && (blocked || timedOut)) {
+      setWaiting(false);
+      attempt = await renew();
+      setBlocked(null);
+      setExpired(false);
+    }
+    const result = await api.openLogin(attempt.id);
     if (result?.mode === "web-blocked") {
       setBlocked(result);
       setWaiting(false);
@@ -99,8 +147,14 @@ function WebLoginModal({
   };
   const useDesktop = async () => {
     await api.chooseDesktopLogin(ticket.id);
-    onDesktop();
+    onDesktop?.();
   };
+
+  let openLabel = "打开官方登录页";
+  if (action === "web") openLabel = "正在打开官方登录页…";
+  else if (expired && renew) openLabel = "重新发起网页授权";
+  else if (blocked) openLabel = "重试网页授权";
+  else if (waiting) openLabel = "重新打开官方登录页";
 
   return (
     <Modal
@@ -110,18 +164,18 @@ function WebLoginModal({
       footer={
         <>
           <Button onClick={close}>取消登录</Button>
-          {blocked && (
-            <Button disabled={busy || expired} onClick={() => void run(useDesktop)}>
+          {blocked && onDesktop && !expired && (
+            <Button disabled={busy} onClick={() => void run("desktop", useDesktop)}>
               使用客户端快照
             </Button>
           )}
           <Button
             primary
             icon={ExternalLink}
-            disabled={busy || expired}
-            onClick={() => void run(openWeb)}
+            disabled={busy || (expired && !renew)}
+            onClick={() => void run("web", openWeb)}
           >
-            {blocked ? "重试网页授权" : waiting ? "重新打开官方登录页" : "打开官方登录页"}
+            {openLabel}
           </Button>
         </>
       }
@@ -129,12 +183,21 @@ function WebLoginModal({
       <div className="confirm-icon"><Globe size={26} /></div>
       <div aria-live="polite">
         {expired ? (
-          <p className="confirmation-copy">授权请求已过期，请关闭后重新开始。</p>
+          <p className="confirmation-copy">
+            {renew ? "本次登录请求已过期。点击「重新发起网页授权」可申请新的登录链接。" : "本次登录请求已过期，请关闭后重新开始。"}
+          </p>
         ) : blocked ? (
+          <p className="confirmation-copy">
+            {attempts > 1 && `第 ${attempts} 次尝试仍受限。`}
+            {loginStages[blocked.stage]}时，官方服务要求在浏览器顶层页面完成此步骤（HTTP 400，业务码 10001）。本次尚未取得独立网页授权。
+          </p>
+        ) : (
+          <p className="confirmation-copy">
+            {waiting ? "官方授权页面已打开，完成后会自动保存账号。" : "点击打开官方登录页，在系统浏览器中完成授权。"}
+          </p>
+        )}
+        {isWorkBuddy(provider) && (blocked || expired || failure) && (
           <>
-            <p className="confirmation-copy">
-              {loginStages[blocked.stage]}时，官方服务要求在浏览器顶层页面完成此步骤（HTTP 400，业务码 10001）。本次尚未取得独立网页授权。
-            </p>
             <p className="quiet-note">
               已有此账号的加密授权备份时，可导入以恢复授权。客户端快照可用于本机切换账号。
             </p>
@@ -146,7 +209,7 @@ function WebLoginModal({
                 <Button
                   icon={ExternalLink}
                   disabled={busy}
-                  onClick={() => void run(() => api.openLink("growth"))}
+                  onClick={() => void run("growth", () => api.openLink("growth"))}
                 >
                   打开官方成长中心
                 </Button>
@@ -156,10 +219,6 @@ function WebLoginModal({
               <p className="quiet-note">在官网核对当前登录的账号，按活动页面的提示签到、领取积分。</p>
             )}
           </>
-        ) : (
-          <p className="confirmation-copy">
-            {waiting ? "官方授权页面已打开，完成后会自动保存账号。" : "点击打开官方登录页，在系统浏览器中完成授权。"}
-          </p>
         )}
         {failure && <p className="confirmation-copy" role="alert">{failure}</p>}
       </div>

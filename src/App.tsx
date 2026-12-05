@@ -424,6 +424,9 @@ export function App() {
       : selectedAccounts.filter((id) =>
           state.accounts.some((account) => account.id === id),
         );
+  const rewardIds = state.accounts
+    .filter(account => account.hasWebAuthorization !== false && (page !== "accounts" || selected.includes(account.id)))
+    .map(account => account.id);
   const lastRefresh = Math.max(
     0,
     ...state.accounts.map((account) => account.quota?.fetchedAt || 0),
@@ -615,8 +618,8 @@ export function App() {
                   {provider === "workbuddy" && page === "accounts" && (
                     <Button
                       icon={ClipboardCheck}
-                      disabled={disabled || !selected.length}
-                      onClick={() => runTasks(selected)}
+                      disabled={disabled || !rewardIds.length}
+                      onClick={() => runTasks(rewardIds)}
                     >
                       一键做任务
                     </Button>
@@ -625,19 +628,8 @@ export function App() {
                     <Button
                       icon={Gift}
                       primary
-                      disabled={
-                        disabled ||
-                        !(page === "accounts"
-                          ? selected.length
-                          : state.accounts.length)
-                      }
-                      onClick={() =>
-                        claim(
-                          page === "accounts"
-                            ? selected
-                            : state.accounts.map((account) => account.id),
-                        )
-                      }
+                      disabled={disabled || !rewardIds.length}
+                      onClick={() => claim(rewardIds)}
                     >
                       一键领积分
                     </Button>
@@ -693,6 +685,7 @@ export function App() {
               run={run}
               claim={claim}
               runTasks={runTasks}
+              restoreBackup={() => setTransfer({ mode: "import", provider })}
             />
           )}
           {isWorkBuddy(provider) && page === "dashboard" && (
@@ -701,6 +694,7 @@ export function App() {
               state={state}
               disabled={disabled}
               navigate={navigate}
+              rewardIds={rewardIds}
               runTasks={runTasks}
             />
           )}
@@ -928,14 +922,10 @@ export function App() {
           provider={login.provider}
           privacy={privacy}
           restoreBackup={() => {
-            void apiFor(login.provider).cancelLogin(login.id);
             setTransfer({ mode: "import", provider: login.provider });
             setLogin(null);
           }}
-          close={() => {
-            void apiFor(login.provider).cancelLogin(login.id);
-            setLogin(null);
-          }}
+          close={() => setLogin(null)}
           complete={() => {
             setLogin(null);
             setToast("账号已保存");

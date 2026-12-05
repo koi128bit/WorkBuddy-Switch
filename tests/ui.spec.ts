@@ -1720,6 +1720,105 @@ test("dialogs contain keyboard focus and return it to their trigger on close", a
   await page.keyboard.press("Escape");
   await expect(trigger).toBeFocused();
 });
+
+test("expired WorkBuddy authorization can restart in place while backup and official website stay available", async ({ page }) => {
+  await page.clock.install();
+  await page.evaluate(() => {
+    let next = 0;
+    const audit = document.documentElement.dataset;
+    window.workbuddyFixture.startLogin = async () => ({
+      id: "attempt-" + ++next, expiresAt: Date.now() + 300000,
+    });
+    window.workbuddyFixture.openLogin = async id => {
+      audit.openedTicket = id;
+      return id === "attempt-1" ? { mode: "web-blocked", stage: "state" } : { mode: "web" };
+    };
+    window.workbuddyFixture.cancelLogin = async id => { audit.cancelledTicket = id; };
+    window.workbuddyFixture.pollLogin = async () => ({ done: false });
+    window.workbuddyFixture.openLink = async name => { audit.openedLink = name; };
+  });
+  await page.getByRole("button", { name: "添加账号", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "网页登录添加账号" });
+  await dialog.getByRole("button", { name: "打开官方登录页" }).click();
+  await expect(dialog).toContainText("HTTP 400");
+  await page.clock.fastForward(300001);
+  await expect(dialog).toContainText("已过期");
+  await expect(dialog.getByRole("button", { name: "导入授权备份" })).toBeEnabled();
+  await dialog.getByRole("button", { name: "打开官方成长中心" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-opened-link", "growth");
+  await dialog.getByRole("button", { name: "重新发起网页授权" }).click();
+  await expect(dialog).toContainText("官方授权页面已打开");
+  await expect(page.locator("html")).toHaveAttribute("data-opened-ticket", "attempt-2");
+  await dialog.getByRole("button", { name: "取消登录" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-cancelled-ticket", "attempt-2");
+});
+
+test("repeated refusals are visible and cancelling a pending restart discards the new ticket", async ({ page }) => {
+  await page.evaluate(() => {
+    let count = 0;
+    const audit = document.documentElement.dataset;
+    window.workbuddyFixture.startLogin = async () => {
+      const id = "attempt-" + ++count;
+      if (count === 3) {
+        audit.pendingRestart = id;
+        await new Promise<void>(resolve => window.addEventListener("finish-restart", () => resolve(), { once: true }));
+      }
+      return { id, expiresAt: Date.now() + 300000 };
+    };
+    window.workbuddyFixture.openLogin = async id => {
+      audit.openedTicket = id;
+      return { mode: "web-blocked", stage: "state" };
+    };
+    window.workbuddyFixture.cancelLogin = async id => { audit.cancelledTicket = id; };
+  });
+  await page.getByRole("button", { name: "添加账号", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "网页登录添加账号" });
+  await dialog.getByRole("button", { name: "打开官方登录页" }).click();
+  await dialog.getByRole("button", { name: "重试网页授权" }).click();
+  await expect(dialog).toContainText("第 2 次尝试仍受限");
+  await dialog.getByRole("button", { name: "重试网页授权" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-pending-restart", "attempt-3");
+  await dialog.getByRole("button", { name: "取消登录" }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("finish-restart")));
+  await expect(page.locator("html")).toHaveAttribute("data-cancelled-ticket", "attempt-3");
+  await expect(page.locator("html")).toHaveAttribute("data-opened-ticket", "attempt-2");
+  await expect(dialog).not.toBeVisible();
+});
+
+test("a snapshot-only account offers the official rewards site and its authorization backup", async ({ page }) => {
+  await page.evaluate(async () => {
+    const state = await window.workbuddy.snapshot();
+    const current = state.accounts.find(item => item.id === state.current?.id)!;
+    current.hasWebAuthorization = false;
+    current.protectedToken = true;
+    current.quotaError = "snapshot fixture";
+    window.workbuddyFixture.snapshot = async () => state;
+    window.workbuddyFixture.openLink = async name => { document.documentElement.dataset.openedLink = name; };
+    await window.workbuddyFixture.editAccount(current.id, { favorite: current.favorite });
+  });
+  const account = page.locator(".account-inspector");
+  await expect(account.getByRole("button", { name: "打开官方成长中心" })).toBeVisible();
+  await account.getByRole("button", { name: "打开官方成长中心" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-opened-link", "growth");
+  await expect(account.getByRole("button", { name: "一键领积分" })).toHaveCount(0);
+  const row = page.getByRole("row").filter({ hasText: "当前" });
+  const batchClaim = page.locator(".page-actions").getByRole("button", { name: "一键领积分", exact: true });
+  await expect(batchClaim).toBeEnabled();
+  await page.getByRole("checkbox", { name: "选择全部可见账号" }).uncheck();
+  await row.getByRole("checkbox").check();
+  await expect(batchClaim).toBeDisabled();
+  await row.getByRole("button", { name: /更多操作/ }).click();
+  await expect(row.getByRole("button", { name: "领取此账号积分" })).toBeDisabled();
+  await expect(row.getByRole("button", { name: "刷新这个账号" })).toBeDisabled();
+  await page.keyboard.press("Escape");
+  await account.getByRole("button", { name: "导入授权备份" }).click();
+  await expect(page.getByRole("dialog", { name: "导入加密账号备份" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.getByRole("navigation", { name:"主导航" }).getByRole("button", { name:"积分", exact:true }).click();
+  await expect(page.locator(".account-tasks").getByRole("button", { name:"打开官方成长中心" })).toBeVisible();
+  await expect(page.getByRole("button", { name:"签到领积分", exact:true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "一键做任务", exact: true })).toBeDisabled();
+});
 test("one-click rewards respect selected accounts and update visible official task state", async ({
   page,
 }) => {
@@ -1834,6 +1933,14 @@ test("native popup layout shows the application icon, credits and reward actions
   }));
   expect(bounds.top).toBeGreaterThanOrEqual(0);
   expect(bounds.bottom).toBeLessThanOrEqual(bounds.height);
+  await page.evaluate(async () => {
+    const fixture = window.workbuddyFixture;
+    const snapshot = await fixture.snapshot();
+    for (const account of snapshot.accounts) account.hasWebAuthorization = false;
+    fixture.snapshot = async () => snapshot;
+    await fixture.saveSettings(snapshot.settings);
+  });
+  await expect(page.getByRole("button", { name: "一键领积分", exact: true })).toBeDisabled();
 });
 test("screenshots cover the dark workspace and minimum window width", async ({
   page,

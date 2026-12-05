@@ -258,10 +258,11 @@ export function Accounts({
                 <div
                   className="table-balance"
                   title={
-                    item.quotaError ||
-                    (item.quota
-                      ? `查询于 ${new Date(item.quota.fetchedAt).toLocaleString("zh-CN")}`
-                      : "尚未查询")
+                    item.hasWebAuthorization === false
+                      ? "查询积分需要独立网页授权"
+                      : item.quotaError || (item.quota
+                        ? `查询于 ${new Date(item.quota.fetchedAt).toLocaleString("zh-CN")}`
+                        : "尚未查询")
                   }
                 >
                   <strong>
@@ -279,7 +280,9 @@ export function Accounts({
                       />
                     </span>
                   )}
-                  {item.quotaError && <small className="red">查询失败</small>}
+                  {item.hasWebAuthorization === false
+                    ? <small className="muted">需网页授权</small>
+                    : item.quotaError && <small className="red">查询失败</small>}
                 </div>
                 <span className={urgent ? "pending" : "muted"}>
                   {expiry(item.quota?.expiresAt)}
@@ -331,6 +334,7 @@ export function Accounts({
                           {item.favorite ? "取消收藏" : "收藏账号"}
                         </button>
                         <button
+                          disabled={item.hasWebAuthorization === false}
                           onClick={() => {
                             void run("刷新账号", async () => {
                               await api.refreshQuotas(item.id);
@@ -343,6 +347,7 @@ export function Accounts({
                         </button>
                         {rewards && (
                           <button
+                            disabled={item.hasWebAuthorization === false}
                             onClick={() => {
                               claim([item.id]);
                               setOpenMenu("");
@@ -397,7 +402,7 @@ export function Accounts({
                 <h3>{account.nickname}</h3>
                 <small>{mask(account.id, state.settings.privacyMode)}</small>
                 {account.note && <p title={account.note}>{account.note}</p>}
-                {account.hasWebAuthorization === false && (
+                {account.hasWebAuthorization === false && !rewards && (
                   <p>仅有客户端快照。使用「添加账号」完成同一账号的网页授权，或导入已有授权备份，可用于积分和 API。</p>
                 )}
               </div>
@@ -416,10 +421,11 @@ export function Accounts({
                 disabled={disabled}
                 run={run}
                 claim={claim}
+                restoreBackup={() => transfer("import")}
                 compact
               />
             )}
-            {account.quotaError && (
+            {account.hasWebAuthorization !== false && account.quotaError && (
               <p className="inspector-error">{account.quotaError}</p>
             )}
           </div>

@@ -20,6 +20,12 @@ import { randomUUID } from "node:crypto";
 import { clientDefinition } from "./client-registry.mjs";
 import { TaskRunner } from "./task-runner.mjs";
 
+function hasWebAuthorization({ apiEncrypted, profile }) {
+  if (apiEncrypted) return true;
+  if (typeof profile.protectedToken === "boolean") return !profile.protectedToken;
+  return undefined;
+}
+
 export class Store {
   records = [];
   settings = { ...defaults };
@@ -484,8 +490,9 @@ export class Store {
     if (this.refreshPromise) return this.refreshPromise;
     this.refreshPromise = (async () => {
       const targets = this.records
-        .filter((r) => !id || r.profile.id === id)
+        .filter((r) => id ? r.profile.id === id : hasWebAuthorization(r) !== false)
         .map((r) => r.profile.id);
+      if (!targets.length) return;
       for (const accountId of targets) {
         await this.refreshAccountQuota(accountId);
       }
@@ -585,13 +592,17 @@ export class Store {
       )
     )
       throw new Error("部分账号已移除，请刷新后重新选择。");
-    return this.records
+    const eligible = this.records
       .filter(
         (record) =>
           (!requested || requested.has(record.profile.id)) &&
+          hasWebAuthorization(record) !== false &&
           (!automatic || record.profile.automaticRewards !== false),
       )
       .map((record) => record.profile.id);
+    if (!automatic && requested?.size && !eligible.length)
+      throw new Error("所选账号只有客户端快照，积分操作需要独立网页登录授权。");
+    return eligible;
   }
   async rewardEntry(
     accountId,
@@ -668,7 +679,9 @@ export class Store {
   }
   refreshRewards(ids = null) {
     return this.exclusive(async () => {
-      for (const id of this.rewardTargets(ids)) await this.fetchRewardState(id);
+      const targets = this.rewardTargets(ids);
+      if (!targets.length) return;
+      for (const id of targets) await this.fetchRewardState(id);
       this.log("签到和旅行状态已更新。", "info");
     });
   }
@@ -1155,10 +1168,9 @@ export class Store {
       };
     }
     return {
-      accounts: this.records.map(({ profile, apiEncrypted }) => ({
-        ...profile,
-        hasWebAuthorization: apiEncrypted ? true :
-          typeof profile.protectedToken === "boolean" ? !profile.protectedToken : undefined,
+      accounts: this.records.map(record => ({
+        ...record.profile,
+        hasWebAuthorization: hasWebAuthorization(record),
       })),
       current: active,
       settings: this.settings,

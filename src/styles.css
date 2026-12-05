@@ -1036,6 +1036,16 @@ input[type="checkbox"] {
   padding: 4px 8px;
   min-height: 28px;
 }
+.account-tasks.reward-authorization {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.reward-authorization .inline-actions {
+  align-self: center;
+}
+.reward-authorization:not(.inline-tasks) .inline-actions {
+  margin-right: 16px;
+}
 .button.subtle-primary {
   color: var(--text);
   border-color: var(--line-strong);

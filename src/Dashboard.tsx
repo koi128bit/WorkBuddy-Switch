@@ -29,11 +29,13 @@ export function Dashboard({
   state,
   disabled,
   navigate,
+  rewardIds,
   runTasks,
 }: {
   state: Snapshot;
   disabled: boolean;
   navigate: (page: "accounts" | "overview" | "usage" | "api") => void;
+  rewardIds: string[];
   runTasks: (ids: string[]) => void;
 }) {
   const provider = state.settings.activeProvider;
@@ -219,11 +221,13 @@ export function Dashboard({
                 value: account.quotaError
                   ? null
                   : (account.quota?.remaining ?? null),
-                detail: account.quotaError
-                  ? "查询失败"
-                  : account.quota
-                    ? `更新于 ${date(account.quota.fetchedAt, true)}`
-                    : "尚未查询",
+                detail: account.hasWebAuthorization === false
+                  ? "需网页授权"
+                  : account.quotaError
+                    ? "查询失败"
+                    : account.quota
+                      ? `更新于 ${date(account.quota.fetchedAt, true)}`
+                      : "尚未查询",
               }))}
           />
           <button
@@ -310,10 +314,8 @@ export function Dashboard({
               </span>
               <Button
                 icon={ClipboardCheck}
-                disabled={disabled || !state.accounts.length}
-                onClick={() =>
-                  runTasks(state.accounts.map((account) => account.id))
-                }
+                disabled={disabled || !rewardIds.length}
+                onClick={() => runTasks(rewardIds)}
               >
                 一键做任务
               </Button>

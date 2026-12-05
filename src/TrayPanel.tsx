@@ -177,7 +177,7 @@ export function TrayPanel() {
           primary
           icon={Gift}
           busy={busy}
-          disabled={state?.busy || !state?.accounts.length}
+          disabled={state?.busy || !state?.accounts.some(account => account.hasWebAuthorization !== false)}
           onClick={() =>
             void run(async () => {
               const result = await api.claimRewards();

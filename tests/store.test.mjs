@@ -312,6 +312,15 @@ for (const source of ["web login", "encrypted backup"]) {
     await store.editAccount("a", { nickname: "现有账号", note: "本机备注", favorite: true });
     const original = store.records[0].encrypted;
     assert.equal((await store.snapshot()).accounts[0].hasWebAuthorization, false);
+    assert.deepEqual(store.rewardTargets(null, true), []);
+    assert.deepEqual(store.rewardTargets(), []);
+    await store.refreshQuotas();
+    await store.refreshRewards();
+    assert.equal(store.records[0].profile.quotaError, null);
+    assert.equal(store.records[0].profile.rewards?.checkinError ?? null, null);
+    store.settings.autoClaimTravel = true;
+    await store.runAutomation();
+    assert.equal(store.rewardHistory.length, 0);
     const api = await gatewayFixture(t);
     api.stores.set("workbuddy", store);
     const gatewayAccount = () => api.gateway.accounts().find(row => row.provider === "workbuddy" && row.id === "a");
@@ -328,6 +337,7 @@ for (const source of ["web login", "encrypted backup"]) {
     assert.equal(store.records[0].encrypted, original);
     assert.equal(store.apiDocument("a").token, "test-secret-a");
     assert.equal(gatewayAccount().available, true);
+    assert.deepEqual(store.rewardTargets(null, true), ["a"]);
     const response = await api.send();
     assert.equal(response.status, 200);
     assert.equal((await response.json()).choices[0].message.content, "private-reply");
@@ -439,7 +449,13 @@ test("device-bound credentials cannot be mistaken for a portable backup", async 
     /本机加密凭据/,
   );
   await f.store.refreshQuotas();
+  assert.equal(f.store.records[0].profile.quotaError, null);
+  await f.store.refreshQuotas("a");
   assert.match(f.store.records[0].profile.quotaError, /客户端加密快照.*需要.*独立网页登录授权/);
+  assert.throws(() => f.store.rewardTargets(["a"]), /只有客户端快照/);
+  await f.store.capture(parseAuth(auth("b")));
+  assert.deepEqual(f.store.rewardTargets(["a", "b"]), ["b"]);
+  assert.deepEqual(f.store.rewardTargets(), ["b"]);
 });
 test("expired API authorization renews once and persists the fresh credential", async (t) => {
   const f = await fixture(t);

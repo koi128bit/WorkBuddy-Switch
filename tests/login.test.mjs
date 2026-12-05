@@ -69,6 +69,29 @@ test("token and account restrictions are distinguished; a user retry opens a new
   }
 });
 
+test("login failures identify the stage, HTTP status and numeric service code without returning private reply data", async () => {
+  const privateMessage = "private-fixture-detail";
+  for (const [stage, response, expected] of [
+    ["state", Response.json({ code: 12345, msg: privateMessage }, { status: 403 }), /申请官方登录链接.*HTTP 403.*业务码 12345/],
+    ["token", Response.json({ code: "12501", msg: privateMessage }), /等待网页授权结果.*HTTP 200.*业务码 12501/],
+    ["account", Response.json({ code: 12502, data: { uid: "wrong" }, msg: privateMessage }), /读取已授权账号.*HTTP 200.*业务码 12502/],
+    ["state", new Response(privateMessage, { status: 502 }), /申请官方登录链接.*HTTP 502/],
+    ["state", Response.json({ code: privateMessage, msg: privateMessage }), /申请官方登录链接.*HTTP 200/],
+  ]) {
+    const state = Response.json({ data: { state: "isolated" } });
+    const token = Response.json({ data: { accessToken: "private-fixture-token" } });
+    const replies = stage === "state" ? [response] : stage === "token" ? [state, response] : [state, token, response];
+    const login = new Login(async () => replies.shift());
+    const { id } = login.start();
+    const attempt = async () => { await login.openWeb(id, () => {}); await login.poll(id); };
+    await assert.rejects(attempt, error => {
+      assert.match(error.message, expected);
+      assert.doesNotMatch(error.message, /private-fixture/);
+      return true;
+    });
+  }
+});
+
 test("a cancelled poll cannot mark its replacement web authorization as blocked", async () => {
   let finish;
   const login = new Login(async (_, options) => options.method === "POST"
@@ -83,6 +106,18 @@ test("a cancelled poll cannot mark its replacement web authorization as blocked"
   finish(topLevelRequired());
   await assert.rejects(pending, /过期/);
   assert.equal(login.require(next.id).mode, "web");
+});
+
+test("a pending consent result never proceeds to the account request", async () => {
+  const replies = [
+    Response.json({ data: { state: "fixture" } }),
+    Response.json({ code: 11217, data: { accessToken: "unconfirmed-fixture" } }),
+  ];
+  const login = new Login(async () => { assert.ok(replies.length); return replies.shift(); });
+  const { id } = login.start();
+  await login.openWeb(id, () => {});
+  assert.equal(await login.poll(id), null);
+  assert.equal(replies.length, 0);
 });
 
 test("a cancelled state request cannot open a browser and a failed browser launch cannot start polling", async () => {
@@ -118,7 +153,7 @@ test("reopening the browser reuses a pending grant and a refused grant requires 
   await login.openWeb(ticket.id, open);
   await login.openWeb(ticket.id, open);
   assert.equal(await login.poll(ticket.id), null);
-  await assert.rejects(login.poll(ticket.id), /失效或被拒绝/);
+  await assert.rejects(login.poll(ticket.id), /等待网页授权结果失败.*业务码 401/);
   assert.equal(await login.poll(ticket.id), null);
   await login.openWeb(ticket.id, open);
   assert.deepEqual(pages, ["first", "first", "second"]);

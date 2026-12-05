@@ -2,6 +2,12 @@ import { randomUUID } from "node:crypto";
 import { parseAuth } from "./auth.mjs";
 import { clientDefinition } from "./client-registry.mjs";
 
+const stages = {
+  state: "申请官方登录链接",
+  token: "等待网页授权结果",
+  account: "读取已授权账号",
+};
+
 class TopLevelLoginRequired extends Error {
   constructor(stage) {
     super("官方服务要求在浏览器顶层页面完成登录。");
@@ -51,25 +57,26 @@ export class Login {
         },
       });
     } catch {
-      throw new Error("无法连接网页登录服务，请检查网络后重试。");
+      throw new Error(`${stages[stage]}时无法连接网页登录服务，请检查网络后重试。`);
     }
-    if (!response.ok) {
-      if (response.status === 400) {
-        const body = await response.json().catch(() => null);
-        if (
-          String(body?.code) === "10001" &&
-          /^login auth route must be requested via top-level navigation[.!]?$/i.test(
-            String(body?.message ?? body?.msg ?? "").trim(),
-          )
-        ) throw new TopLevelLoginRequired(stage);
-      }
-      throw new Error(`网页登录服务暂不可用（HTTP ${response.status}）。`);
+    const body = await response.json().catch(() => null);
+    const code = body?.code;
+    if (
+      response.status === 400 && String(code) === "10001" &&
+      /^login auth route must be requested via top-level navigation[.!]?$/i.test(
+        String(body?.message ?? body?.msg ?? "").trim(),
+      )
+    ) throw new TopLevelLoginRequired(stage);
+
+    const pending = stage === "token" && String(code) === "11217";
+    if (!response.ok || (code != null && !["0", "200"].includes(String(code)) && !pending)) {
+      const numericCode = (typeof code === "string" || typeof code === "number") && /^-?\d{1,10}$/.test(String(code));
+      const detail = `HTTP ${response.status}${numericCode ? `，业务码 ${code}` : ""}`;
+      throw new Error(`${stages[stage]}失败（${detail}）。`);
     }
-    try {
-      return await response.json();
-    } catch {
-      throw new Error("网页登录服务返回了未知数据。");
-    }
+    if (!body || typeof body !== "object")
+      throw new Error(`${stages[stage]}时收到无法识别的响应（HTTP ${response.status}）。`);
+    return body;
   }
   start() {
     const id = randomUUID(), expiresAt = Date.now() + 300000;
@@ -167,13 +174,10 @@ export class Login {
       `${origin}/v2/plugin/auth/token?state=${encodeURIComponent(ticket.state)}`,
     );
     this.ensureCurrent(ticket);
+    if (String(response.code) === "11217") return null;
     const data = response.data;
     const token = data?.accessToken ?? data?.access_token;
-    if (typeof token !== "string" || !token) {
-      if (response.code != null && ![0, 200, 11217].includes(Number(response.code)))
-        throw new Error("网页登录请求已失效或被拒绝，请重新添加账号。");
-      return null;
-    }
+    if (typeof token !== "string" || !token) return null;
     const domain = data.domain || new URL(origin).hostname;
     if (
       !(
