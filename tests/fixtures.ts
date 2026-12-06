@@ -325,6 +325,7 @@ export function fixtureApi(): ApiStatus {
       nickname: account.nickname,
       available: true,
       remaining: account.quota?.remaining ?? null,
+      restrictedUntil: 0,
       cooldownUntil: 0,
     })),
     totals: {

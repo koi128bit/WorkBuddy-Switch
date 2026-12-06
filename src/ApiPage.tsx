@@ -398,8 +398,11 @@ export function ApiPage({ privacy }: { privacy: boolean }) {
                     <small>
                       {!account.available
                         ? "需网页登录授权"
-                        : account.cooldownUntil > Date.now()
-                          ? "冷却至 " + date(account.cooldownUntil, true)
+                        : account.restrictedUntil > Date.now()
+                          ? "被官方限制至 " +
+                            date(account.restrictedUntil, true)
+                          : account.cooldownUntil > Date.now()
+                            ? "冷却至 " + date(account.cooldownUntil, true)
                           : account.remaining === null
                             ? "余额未查询"
                             : number(account.remaining) + " 积分"}

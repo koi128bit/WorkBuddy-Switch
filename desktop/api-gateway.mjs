@@ -89,6 +89,12 @@ export const REQUEST_BODY_LIMIT = 32 * 1024 * 1024;
 // a different account may still serve the turn. Bounded to one replay so a
 // model-wide limit never turns into an amplification loop.
 const RATE_LIMIT_REPLAYS = 1;
+// Business code 11140 means the official service restricted the account
+// itself, not one model or one conversation. Parking the whole account keeps
+// round-robin from landing on it again, and one replay lets a turn that has
+// produced no output yet finish on a healthy account.
+const RESTRICTED_COOLDOWN = 120 * 60000;
+const RESTRICTED_REPLAYS = 1;
 // Local API consumption is kept per day, account and model so the usage page can
 // add it to the token statistics without storing prompts or replies.
 const API_USAGE_DAYS = 120;
@@ -250,6 +256,7 @@ export class ApiGateway {
   active = new Map();
   leases = new Set();
   cooldowns = new Map();
+  restricted = new Map();
   depleted = new Map();
   sessions = new Map();
   cursors = new Map();
@@ -349,6 +356,17 @@ export class ApiGateway {
           item.until < Date.now() + 86400000
         )
           this.cooldowns.set(item.key, item.until);
+      for (const item of Array.isArray(raw.restricted)
+        ? raw.restricted.slice(0, 500)
+        : [])
+        if (
+          typeof item.key === "string" &&
+          item.key.length < 500 &&
+          Number.isSafeInteger(item.until) &&
+          item.until > Date.now() &&
+          item.until < Date.now() + RESTRICTED_COOLDOWN
+        )
+          this.restricted.set(item.key, item.until);
     } catch (error) {
       if (error.code !== "ENOENT") {
         this.lastError = "API 用量记录损坏，原记录已保留；新请求会重新统计。";
@@ -530,8 +548,11 @@ export class ApiGateway {
         nickname: record.profile.nickname,
         available: !!(record.apiEncrypted || !record.profile.protectedToken),
         remaining: record.profile.quota?.remaining ?? null,
+        restrictedUntil:
+          this.restricted.get(ref({ provider, id: record.profile.id })) ?? 0,
         cooldownUntil: Math.max(
           0,
+          this.restricted.get(ref({ provider, id: record.profile.id })) ?? 0,
           this.depleted.get(ref({ provider, id: record.profile.id }))?.until ??
             0,
           ...[...this.cooldowns]
@@ -579,7 +600,8 @@ export class ApiGateway {
             row.provider === provider && row.id === account.id && row.available,
         ) &&
         (!model || this.creditAvailable(account, now)) &&
-        (this.cooldowns.get(ref(account) + "|" + model) || 0) <= Date.now(),
+        (this.restricted.get(ref(account)) || 0) <= now &&
+        (this.cooldowns.get(ref(account) + "|" + model) || 0) <= now,
     );
   }
   creditAvailable(account, now = Date.now()) {
@@ -1212,7 +1234,8 @@ export class ApiGateway {
     };
     let usage,
       outputStarted = false,
-      rateLimitReplays = 0;
+      rateLimitReplays = 0,
+      restrictedReplays = 0;
     const attempted = new Set();
     const adapter =
       prepared.protocol !== "chat"
@@ -1317,6 +1340,32 @@ export class ApiGateway {
               account = next;
               this.leases.add(ref(account));
               entry.accountId = account.id;
+              continue;
+            }
+          }
+          if (
+            error instanceof ApiError &&
+            error.code === "upstream_account_restricted"
+          ) {
+            this.restricted.set(ref(account), Date.now() + RESTRICTED_COOLDOWN);
+            if (
+              !outputStarted &&
+              !res.headersSent &&
+              !controller.signal.aborted &&
+              restrictedReplays < RESTRICTED_REPLAYS
+            ) {
+              attempted.add(ref(account));
+              let next;
+              try {
+                next = this.pick(prepared, attempted);
+              } catch {
+                throw error;
+              }
+              this.leases.delete(ref(account));
+              account = next;
+              this.leases.add(ref(account));
+              entry.accountId = account.id;
+              restrictedReplays += 1;
               continue;
             }
           }
@@ -1438,6 +1487,8 @@ export class ApiGateway {
     this.recent = this.recent.slice(0, 100);
     for (const [key, until] of this.cooldowns)
       if (until < Date.now()) this.cooldowns.delete(key);
+    for (const [key, until] of this.restricted)
+      if (until < Date.now()) this.restricted.delete(key);
     const saved = JSON.stringify(
       {
         version: 1,
@@ -1445,6 +1496,9 @@ export class ApiGateway {
         recent: this.recent,
         cooldowns: [...this.cooldowns]
           .slice(-5000)
+          .map(([key, until]) => ({ key, until })),
+        restricted: [...this.restricted]
+          .slice(-500)
           .map(([key, until]) => ({ key, until })),
       },
       null,

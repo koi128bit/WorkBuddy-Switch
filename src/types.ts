@@ -535,6 +535,7 @@ export interface ApiStatus {
     nickname: string;
     available: boolean;
     remaining: number | null;
+    restrictedUntil: number;
     cooldownUntil: number;
   }[];
   totals: {

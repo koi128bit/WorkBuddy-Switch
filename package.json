@@ -1,6 +1,6 @@
 {
   "name": "workbuddy-switch",
-  "version": "2.0.5",
+  "version": "2.0.6",
   "description": "Raycast Dark 毛玻璃工作台：WorkBuddy、Trae、Qoder 多账号切换，积分任务、用量图表与本机 OpenAI / Anthropic 兼容 API",
   "author": "koi128bit",
   "license": "SEE LICENSE IN LICENSE",
@@ -19,6 +19,8 @@
     "test:desktop": "node scripts/desktop-check.mjs",
     "test:ui": "playwright test",
     "test:smoke": "node scripts/smoke.mjs",
+    "restore": "node scripts/restore-launch.mjs backup",
+    "restore:keychain": "node scripts/restore-launch.mjs keychain",
     "dist:mac": "npm run build && node scripts/package-mac.mjs",
     "dist:win": "npm run build && electron-builder --win nsis portable --x64 --publish never",
     "dist:dir": "npm run build && electron-builder --dir --publish never",

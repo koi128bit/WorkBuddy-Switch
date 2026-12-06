@@ -1,5 +1,12 @@
 # 更新日志
 
+## 2.0.6 · 2026-12-06
+
+- 修复 WorkBuddy 网页授权过期后重试添加账号的流程；快照账号也可以执行积分相关操作。[#14](https://github.com/koi128bit/WorkBuddy-Switch/pull/14)
+- 本机 API：官方限制账号（业务码 11140）时，该账号会暂停轮询 120 分钟，尚未输出内容的请求自动改用其他账号重试一次；API 页面显示「被官方限制至 …」。
+- 开发启动：`npm run dev` 会清除继承的 `ELECTRON_RUN_AS_NODE`；若以纯 Node 模式运行主进程，会给出明确提示。
+- 新增命令行恢复脚本：`npm run restore`（从 `.wbsbackup` 恢复）和 `npm run restore:keychain`。
+
 ## 2.0.5 · 2026-12-04
 
 - 修复 WorkBuddy 国内版点击「添加账号」直接进入客户端快照的问题。网页登录遇到官方限制时会显示具体阶段，并提供重试和手动选择快照的入口。感谢 oneyh 提供复现步骤。[问题 #13](https://github.com/koi128bit/WorkBuddy-Switch/issues/13)

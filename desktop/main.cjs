@@ -16,6 +16,15 @@ const {
   clipboard,
   screen,
 } = require("electron");
+if (!app) {
+  const reason = process.env.ELECTRON_RUN_AS_NODE
+    ? "检测到 ELECTRON_RUN_AS_NODE=1，Electron 正在以纯 Node 模式运行。"
+    : "当前进程不是 Electron 主进程。";
+  console.error(
+    `WorkBuddy Switch 无法启动：${reason}请用 \`npm run dev\` 或安装包启动，不要用 node 直接运行 desktop/main.cjs。`,
+  );
+  process.exit(1);
+}
 const path = require("node:path");
 const os = require("node:os");
 const { windowMaterial } = require("./window-material.cjs");

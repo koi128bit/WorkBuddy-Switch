@@ -15,9 +15,16 @@ for (let i = 0; i < 60; i++) {
   }
   await new Promise((resolve) => setTimeout(resolve, 200));
 }
+const desktopEnv = {
+  ...process.env,
+  WB_SWITCH_DEV_URL: "http://127.0.0.1:5173",
+};
+// 从 IDE / agent 终端继承到 ELECTRON_RUN_AS_NODE 时，Electron 会退化成纯 Node，
+// 主进程拿不到 app 对象并在启动阶段崩溃。
+delete desktopEnv.ELECTRON_RUN_AS_NODE;
 desktop = spawn(electron, ["."], {
   stdio: "inherit",
-  env: { ...process.env, WB_SWITCH_DEV_URL: "http://127.0.0.1:5173" },
+  env: desktopEnv,
 });
 const stop = () => {
   desktop?.kill();

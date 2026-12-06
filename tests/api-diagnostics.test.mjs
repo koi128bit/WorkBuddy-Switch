@@ -25,10 +25,14 @@ for (const [official, local, message] of [
     assert.equal(value.error.code, local);
     assert.match(value.error.message, message);
     assert.match(value.error.message, new RegExp(String(official)));
+    // 11140 refuses the account, not the request, so one bounded replay may move
+    // the turn to another account before the error is reported.
     assert.equal(
       f.calls.length,
-      1,
-      "a refused request stays on the same account",
+      official === 11140 ? 2 : 1,
+      official === 11140
+        ? "a restricted account replays once before failing"
+        : "a refused request stays on the same account",
     );
     const entry = f.gateway.snapshot().recent[0];
     assert.equal(entry.upstreamStatus, 403);
