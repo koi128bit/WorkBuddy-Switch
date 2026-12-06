@@ -357,6 +357,42 @@ function createProgress(onProgress, total) {
   };
 }
 
+// 读取流式正文时对单块响应加空闲超时与取消监听，防止镜像断流导致下载永久挂起。
+async function readChunk(reader, timeoutMs, signal) {
+  if (signal?.aborted) throw abortError();
+  const limit = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : 0;
+  if (!limit && !signal) return reader.read();
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    let timer;
+    const cleanup = () => {
+      if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onAbort);
+    };
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      fn(value);
+    };
+    const onAbort = () => {
+      void reader.cancel().catch(() => {});
+      finish(reject, abortError());
+    };
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    if (limit) {
+      timer = setTimeout(() => {
+        void reader.cancel().catch(() => {});
+        finish(reject, new Error("下载安装包失败：连接超时无响应。"));
+      }, limit);
+    }
+    reader.read().then(
+      (chunk) => finish(resolve, chunk),
+      (error) => finish(reject, error),
+    );
+  });
+}
+
 export async function downloadFile({
   request,
   url,
@@ -364,6 +400,7 @@ export async function downloadFile({
   onProgress,
   signal,
   timeoutMs = 30000,
+  readTimeoutMs = timeoutMs,
 }) {
   if (typeof request !== "function") throw new Error("缺少网络请求实现。");
   if (typeof file !== "string" || !file.trim()) throw new Error("下载保存路径无效。");
@@ -402,9 +439,10 @@ export async function downloadFile({
         if (signal?.aborted) throw abortError();
         let chunk;
         try {
-          chunk = await reader.read();
+          chunk = await readChunk(reader, readTimeoutMs, signal);
         } catch (error) {
-          if (signal?.aborted) throw abortError();
+          if (signal?.aborted || error?.name === "AbortError") throw abortError();
+          if (error?.message?.includes("超时")) throw error;
           throw new Error("下载安装包失败：连接意外中断。");
         }
         if (chunk.done) break;
@@ -419,6 +457,7 @@ export async function downloadFile({
     }
     await handle.sync();
   } catch (error) {
+    await reader?.cancel().catch(() => {});
     await handle.close().catch(() => {});
     await fs.rm(temporary, { force: true }).catch(() => {});
     if (signal?.aborted && error?.name !== "AbortError") throw abortError();
@@ -719,7 +758,7 @@ export async function downloadUpdate({
         request,
         urls: resolveDownloadUrl(source, mirror),
         signal,
-        timeoutMs,
+        timeoutMs: Math.min(timeoutMs, 10000),
       });
     } catch {
       text = "";

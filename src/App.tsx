@@ -295,6 +295,14 @@ export function App() {
     document.addEventListener("keydown", key);
     return () => document.removeEventListener("keydown", key);
   }, [state, confirmation, edit, login, transfer, taskPlan]);
+  async function launchAction(action: () => Promise<unknown>) {
+    setError("");
+    try {
+      await action();
+    } catch (e) {
+      setError((e as Error).message);
+    }
+  }
   async function run(
     label: string,
     action: () => Promise<unknown>,
@@ -306,7 +314,7 @@ export function App() {
     try {
       const result = await action();
       await reload();
-      await loadData();
+      void loadData();
       if (success && result !== false && result !== null) setToast(success);
     } catch (e) {
       setError((e as Error).message);
@@ -535,7 +543,7 @@ export function App() {
           </div>
           <button
             className="sidebar-help"
-            onClick={() => void run("打开帮助", () => api.openLink("wiki"))}
+            onClick={() => void launchAction(() => api.openLink("wiki"))}
           >
             <BookOpen size={16} />
             使用指南
@@ -605,9 +613,9 @@ export function App() {
                   {page === "accounts" && (
                     <Button
                       icon={Plus}
-                      disabled={disabled}
+                      disabled={disabled || !!login}
                       onClick={() =>
-                        void run("添加账号", async () =>
+                        void launchAction(async () =>
                           setLogin({ ...(await api.startLogin()), provider }),
                         )
                       }
@@ -767,6 +775,7 @@ export function App() {
               disabled={disabled}
               save={saveSettings}
               run={run}
+              launch={launchAction}
               transfer={(mode) => setTransfer({ mode, provider })}
             />
           )}
@@ -1696,8 +1705,55 @@ function UpdatePanel({
     };
   }, []);
   const phase = state?.phase ?? "idle";
-  const busy = phase === "checking" || phase === "downloading" || phase === "installing";
+  const busy =
+    checking ||
+    phase === "checking" ||
+    phase === "downloading" ||
+    phase === "installing";
   const stale = Boolean(state && state.currentVersion !== "");
+  const startCheck = async () => {
+    if (busy) return;
+    setChecking(true);
+    setFallback("");
+    setState((current) =>
+      current ? { ...current, phase: "checking", error: "" } : current,
+    );
+    try {
+      const result = await api.checkUpdate();
+      setState(result);
+    } catch (error) {
+      const message = (error as Error).message;
+      setState((current) =>
+        current ? { ...current, phase: "error", error: message } : current,
+      );
+    } finally {
+      setChecking(false);
+    }
+  };
+  const startDownload = async () => {
+    if (busy) return;
+    setFallback("");
+    setState((current) =>
+      current
+        ? { ...current, phase: "downloading", error: "", percent: 0, received: 0 }
+        : current,
+    );
+    try {
+      const result = await api.downloadUpdate();
+      setState(result);
+    } catch (error) {
+      const err = error as Error;
+      if (err.name === "AbortError" || err.message.includes("取消")) {
+        setState((current) =>
+          current ? { ...current, phase: "available", error: "" } : current,
+        );
+        return;
+      }
+      setState((current) =>
+        current ? { ...current, phase: "error", error: err.message } : current,
+      );
+    }
+  };
   const downloadLabel =
     phase === "downloading"
       ? `下载中 ${state?.percent ?? 0}%`
@@ -1743,32 +1799,24 @@ function UpdatePanel({
         <div className="update-actions">
           <Button
             icon={RefreshCw}
-            disabled={disabled || busy}
-            onClick={() =>
-              void run("检查更新", async () => {
-                setChecking(true);
-                try {
-                  const result = await api.checkUpdate();
-                  setState(result);
-                  setFallback("");
-                } finally {
-                  setChecking(false);
-                }
-              })
-            }
+            disabled={busy}
+            onClick={() => void startCheck()}
           >
-            {checking ? "检查中…" : "检查更新"}
+            {checking || phase === "checking" ? "检查中…" : "检查更新"}
           </Button>
+          {phase === "checking" && (
+            <Button
+              icon={X}
+              onClick={() => void api.cancelUpdate()}
+            >
+              取消检查
+            </Button>
+          )}
           {(phase === "available" || phase === "ready") && (
             <Button
               icon={Download}
-              disabled={disabled || busy}
-              onClick={() =>
-                void run("下载更新", async () => {
-                  const result = await api.downloadUpdate();
-                  setState(result);
-                })
-              }
+              disabled={busy}
+              onClick={() => void startDownload()}
             >
               {downloadLabel}
             </Button>
@@ -1777,7 +1825,6 @@ function UpdatePanel({
             <Button
               icon={X}
               danger
-              disabled={disabled}
               onClick={() => void api.cancelUpdate()}
             >
               取消下载
@@ -1801,8 +1848,11 @@ function UpdatePanel({
           {(phase === "ready" || phase === "error") && (
             <Button
               icon={FolderOpen}
-              disabled={disabled}
-              onClick={() => void run("打开下载目录", () => api.revealUpdate())}
+              onClick={() =>
+                void api
+                  .revealUpdate()
+                  .catch((error: Error) => setFallback(error.message))
+              }
             >
               打开下载目录
             </Button>
@@ -1882,6 +1932,7 @@ function SettingsPage({
   disabled,
   save,
   run,
+  launch,
   transfer,
 }: {
   state: Snapshot;
@@ -1892,6 +1943,7 @@ function SettingsPage({
     action: () => Promise<unknown>,
     success?: string,
   ) => Promise<void>;
+  launch: (action: () => Promise<unknown>) => Promise<void>;
   transfer: (m: "import" | "export") => void;
 }) {
   const globalWorkBuddy = state.settings.activeProvider === "workbuddy-global";
@@ -2541,10 +2593,7 @@ function SettingsPage({
                 <div className="path-actions">
                   <Button
                     icon={FolderOpen}
-                    disabled={disabled}
-                    onClick={() =>
-                      void run("打开备份目录", () => api.openFolder("backups"))
-                    }
+                    onClick={() => void launch(() => api.openFolder("backups"))}
                   >
                     打开备份目录
                   </Button>
@@ -2559,11 +2608,8 @@ function SettingsPage({
                 <span>{state.dataDirectory}</span>
                 <Button
                   icon={FolderOpen}
-                  disabled={disabled}
                   onClick={() =>
-                    void run("打开数据目录", () =>
-                      api.openFolder("application"),
-                    )
+                    void launch(() => api.openFolder("application"))
                   }
                 >
                   打开目录

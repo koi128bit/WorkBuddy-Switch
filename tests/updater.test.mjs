@@ -717,3 +717,79 @@ test("checkForUpdate 汇总可用性、选包与来源", async () => {
   assert.equal(same.available, false, "同版本不算可更新");
   assert.equal(same.asset.target, "nsis");
 });
+
+test("downloadFile 在响应正文长时间断流时超时退出并清理临时文件", async (t) => {
+  const directory = await temporaryDirectory(t);
+  const target = path.join(directory, "stalled.pkg");
+  let cancelled = false;
+  const stalledBody = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(Buffer.from("partial-")));
+      // Intentionally never enqueue more bytes or close
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const request = async () => ({
+    ok: true,
+    status: 200,
+    headers: headerBag({ "content-length": "1024" }),
+    body: stalledBody,
+  });
+  await assert.rejects(
+    () =>
+      downloadFile({
+        request,
+        url: "https://mirror.example/stalled.pkg",
+        file: target,
+        timeoutMs: 500,
+        readTimeoutMs: 60,
+      }),
+    /超时/,
+  );
+  assert.equal(cancelled, true);
+  await assert.rejects(() => fs.stat(`${target}.part`), { code: "ENOENT" });
+});
+
+test("downloadUpdate 在首条镜像断流后自动回退到下一条可用线路", async (t) => {
+  const directory = await temporaryDirectory(t);
+  const payload = Buffer.from("recovered-installer-bytes");
+  const digest = sha256(payload);
+  const calls = [];
+  const request = async (url) => {
+    calls.push(url);
+    if (url.endsWith(CHECKSUM_FILE)) {
+      return textResponse(`${digest}  WorkBuddy-Switch-2.0.0-mac-arm64.pkg\n`);
+    }
+    if (calls.length === 1) {
+      return {
+        ok: true,
+        status: 200,
+        headers: headerBag({ "content-length": String(payload.length) }),
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(new Uint8Array(Buffer.from("half")));
+          },
+        }),
+      };
+    }
+    return bytesResponse([payload]);
+  };
+  const release = {
+    version: "2.0.0",
+    tag: "v2.0.0",
+    assets: assetsFor(),
+  };
+  const result = await downloadUpdate({
+    request,
+    release,
+    target: { platform: "darwin", arch: "arm64" },
+    mirror: "auto",
+    directory,
+    timeoutMs: 80,
+  });
+  assert.equal(result.verified, true);
+  assert.equal(result.sha256, digest);
+  assert.ok(calls.length >= 2, "第一条线路断流后应切换到下一条线路");
+});

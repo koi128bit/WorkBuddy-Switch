@@ -34,7 +34,9 @@ export function TrayPanel() {
     };
     reload();
     const unsubscribe = api.onChange(reload);
-    const timer = setInterval(reload, 15000);
+    const timer = setInterval(() => {
+      if (!document.hidden) reload();
+    }, 15000);
     return () => {
       active = false;
       unsubscribe();

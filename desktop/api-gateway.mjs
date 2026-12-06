@@ -1640,7 +1640,18 @@ export class ApiGateway {
         for await (const chunk of response.body) {
           if (controller.signal.aborted || res.destroyed) break;
           if (!res.write(chunk))
-            await new Promise((resolve) => res.once("drain", resolve));
+            await new Promise((resolve) => {
+              const finish = () => {
+                res.off("drain", finish);
+                res.off("close", finish);
+                controller.signal.removeEventListener("abort", finish);
+                resolve();
+              };
+              res.once("drain", finish);
+              res.once("close", finish);
+              controller.signal.addEventListener("abort", finish, { once: true });
+              if (controller.signal.aborted || res.destroyed) finish();
+            });
         }
         res.end();
       }
@@ -1671,6 +1682,12 @@ export class ApiGateway {
     if (typeof model !== "string" || model.length > 180)
       throw new Error("测试模型无效。");
     return new Promise((resolve, reject) => {
+      let settled = false;
+      const done = (fn, value) => {
+        if (settled) return;
+        settled = true;
+        fn(value);
+      };
       const data = JSON.stringify({
         model,
         messages: [{ role: "user", content: "请只回复 OK。" }],
@@ -1690,28 +1707,43 @@ export class ApiGateway {
           res.setEncoding("utf8");
           res.on("data", (chunk) => {
             text += chunk;
-            if (text.length > 2 * 1024 * 1024) req.destroy();
+            if (text.length > 2 * 1024 * 1024) {
+              req.destroy();
+              done(reject, new Error("API 测试响应过大。"));
+            }
           });
+          res.on("error", () =>
+            done(reject, new Error("API 测试响应中断。")),
+          );
           res.on("end", () => {
             try {
               const value = JSON.parse(text);
               if (res.statusCode !== 200)
-                reject(new Error(value.error?.message || "API 测试失败。"));
+                done(reject, new Error(value.error?.message || "API 测试失败。"));
               else
-                resolve({
+                done(resolve, {
                   model,
                   message:
                     value.choices?.[0]?.message?.content?.slice(0, 240) ||
                     "已收到完整模型响应。",
                 });
             } catch {
-              reject(new Error("API 测试返回格式无效。"));
+              done(reject, new Error("API 测试返回格式无效。"));
             }
+          });
+          res.on("close", () => {
+            if (!res.complete)
+              done(reject, new Error("API 测试连接提前关闭。"));
           });
         },
       );
-      req.setTimeout(185000, () => req.destroy());
-      req.on("error", () => reject(new Error("无法连接本机 API 测试服务。")));
+      req.setTimeout(185000, () => {
+        req.destroy();
+        done(reject, new Error("API 测试响应超时。"));
+      });
+      req.on("error", () =>
+        done(reject, new Error("无法连接本机 API 测试服务。")),
+      );
       req.end(data);
     });
   }

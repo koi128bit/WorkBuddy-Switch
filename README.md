@@ -210,7 +210,6 @@ macOS 使用原生背景模糊，Windows 11 22H2 及以上使用 Acrylic，其�
 | [Tokens、Credits 与额度](https://github.com/koi128bit/WorkBuddy-Switch/wiki/Tokens、Credits-与额度) | 用量和积分口径 |
 | [本机 API 接入](docs/local-api.md) | 接口、模型、OpenCode 配置与兼容范围 |
 | [更新日志](CHANGELOG.md) | 各版本变更 |
-| [功能与界面验收](design-qa.md) | 验收范围与验证记录 |
 
 反馈问题请到 [Issues](https://github.com/koi128bit/WorkBuddy-Switch/issues)，附应用版本、操作系统、客户端及地区、复现步骤和已脱敏的错误信息。请勿提交账号 Token、API Key、完整凭据或未脱敏的对话记录。
 

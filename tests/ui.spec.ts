@@ -241,7 +241,7 @@ test("command shortcut and every settings section work in the compact dark works
   }
   await page.keyboard.press("Control+k");
   await page.screenshot({
-    path: ".github/assets/command-search.png",
+    path: "outputs/screenshots/command-search.png",
     animations: "disabled",
   });
 });
@@ -370,6 +370,112 @@ test("about page walks the whole in-app update from check to install", async ({
     path: "outputs/screenshots/v2.0-settings-update.png",
     animations: "disabled",
   });
+});
+
+test("in-app update check and download stay cancellable and do not lock the workspace", async ({
+  page,
+}) => {
+  await page.evaluate(() => {
+    const state: UpdateState = {
+      phase: "idle",
+      currentVersion: "2.0.6",
+      version: "",
+      notes: "",
+      htmlUrl: "",
+      source: "",
+      mirror: "auto",
+      packaged: true,
+      asset: null,
+      received: 0,
+      total: 0,
+      percent: 0,
+      verified: false,
+      error: "",
+    };
+    let listener: ((value: UpdateState) => void) | undefined;
+    let cancelPending: (() => void) | null = null;
+    const publish = (patch: Partial<UpdateState>) => {
+      Object.assign(state, patch);
+      listener?.({ ...state });
+      return { ...state };
+    };
+    const audit = document.documentElement.dataset;
+    Object.assign(window.workbuddyFixture, {
+      updateState: async () => ({ ...state }),
+      checkUpdate: () =>
+        new Promise<UpdateState>((resolve) => {
+          publish({ phase: "checking", error: "" });
+          cancelPending = () => resolve(publish({ phase: "idle", error: "" }));
+        }),
+      downloadUpdate: () =>
+        new Promise<UpdateState>((_resolve, reject) => {
+          publish({
+            phase: "downloading",
+            percent: 25,
+            received: 250,
+            total: 1000,
+            error: "",
+          });
+          cancelPending = () => {
+            publish({ phase: "available", error: "" });
+            const err = new Error("更新下载已取消。");
+            err.name = "AbortError";
+            reject(err);
+          };
+        }),
+      cancelUpdate: async () => {
+        audit.updateCancelled = String(Number(audit.updateCancelled || "0") + 1);
+        cancelPending?.();
+        cancelPending = null;
+        return true;
+      },
+      onUpdate: (callback: (value: UpdateState) => void) => {
+        listener = callback;
+        return () => {
+          listener = undefined;
+        };
+      },
+    });
+  });
+  await page
+    .getByRole("navigation", { name: "主导航" })
+    .getByRole("button", { name: "设置", exact: true })
+    .click();
+  await page.getByRole("button", { name: "关于与更新", exact: true }).click();
+  await page.getByRole("button", { name: "检查更新", exact: true }).click();
+  const cancelCheck = page.getByRole("button", { name: "取消检查", exact: true });
+  await expect(cancelCheck).toBeEnabled();
+  await expect(page.getByRole("combobox", { name: "切换客户端" })).toBeEnabled();
+  await cancelCheck.click();
+  await expect(page.locator("html")).toHaveAttribute("data-update-cancelled", "1");
+  await expect(page.getByText("尚未检查", { exact: true })).toBeVisible();
+
+  await page.evaluate(() => {
+    window.workbuddyFixture.checkUpdate = async () => ({
+      phase: "available",
+      currentVersion: "2.0.6",
+      version: "2.0.7",
+      notes: "",
+      htmlUrl: "",
+      source: "https://gh-proxy.com/https://api.github.com/repos/koi128bit/WorkBuddy-Switch/releases/latest",
+      mirror: "auto",
+      packaged: true,
+      asset: { name: "WorkBuddy-Switch-2.0.7-mac-arm64.pkg", size: 1000, target: "pkg" },
+      received: 0,
+      total: 1000,
+      percent: 0,
+      verified: false,
+      error: "",
+    });
+  });
+  await page.getByRole("button", { name: "检查更新", exact: true }).click();
+  await page.getByRole("button", { name: "下载更新", exact: true }).click();
+  const cancelDownload = page.getByRole("button", { name: "取消下载", exact: true });
+  await expect(cancelDownload).toBeEnabled();
+  await expect(page.getByRole("combobox", { name: "切换客户端" })).toBeEnabled();
+  await cancelDownload.click();
+  await expect(page.locator("html")).toHaveAttribute("data-update-cancelled", "2");
+  await expect(page.getByText("有新版本可用", { exact: true })).toBeVisible();
 });
 
 test("API page keeps completed growth task history out of the connection workflow", async ({
@@ -1527,7 +1633,10 @@ test("domestic client pages and popup keep the native layout at minimum size", a
     await page.setViewportSize({ width: 1260, height: 860 });
     await page.locator(".toast").waitFor({ state: "hidden" });
     await page.screenshot({
-      path: `.github/assets/${provider}.png`,
+      path:
+        provider === "trae-cn"
+          ? ".github/assets/trae-cn.png"
+          : `outputs/screenshots/${provider}.png`,
       animations: "disabled",
     });
     await page.setViewportSize({ width: 940, height: 640 });
@@ -1556,7 +1665,7 @@ test("domestic client pages and popup keep the native layout at minimum size", a
   ).toHaveCount(0);
   await expect(page.locator(".tray-account")).toHaveCount(2);
   await page.screenshot({
-    path: ".github/assets/tray-qoder-cn.png",
+    path: "outputs/screenshots/tray-qoder-cn.png",
     animations: "disabled",
   });
 });
@@ -1972,12 +2081,12 @@ test("screenshots cover the dark workspace and minimum window width", async ({
   await page
     .getByRole("checkbox", { name: "选择团队协作", exact: true })
     .uncheck();
-  await capture(".github/assets/workspace.png", "账号");
+  await capture("outputs/screenshots/workspace.png", "账号");
   await page
     .getByRole("navigation", { name: "主导航" })
     .getByRole("button", { name: "账号" })
     .click();
-  await capture(".github/assets/accounts.png", "账号");
+  await capture("outputs/screenshots/accounts.png", "账号");
   await page
     .getByRole("navigation", { name: "主导航" })
     .getByRole("button", { name: "积分", exact: true })
@@ -1987,7 +2096,7 @@ test("screenshots cover the dark workspace and minimum window width", async ({
     .getByRole("navigation", { name: "主导航" })
     .getByRole("button", { name: "对话", exact: true })
     .click();
-  await capture(".github/assets/sessions.png", "对话");
+  await capture("outputs/screenshots/sessions.png", "对话");
   await page
     .getByRole("navigation", { name: "主导航" })
     .getByRole("button", { name: "用量" })
@@ -1997,19 +2106,19 @@ test("screenshots cover the dark workspace and minimum window width", async ({
     .getByRole("navigation", { name: "主导航" })
     .getByRole("button", { name: "设置", exact: true })
     .click();
-  await capture(".github/assets/settings.png", "设置");
+  await capture("outputs/screenshots/settings.png", "设置");
   await page.getByRole("button", { name: "外观与隐私", exact: true }).click();
   await page.getByRole("button", { name: "深色", exact: true }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(
     page.getByRole("status", { name: "" }).filter({ hasText: "设置已保存" }),
   ).not.toBeVisible();
-  await capture(".github/assets/dark-settings.png", "设置");
+  await capture("outputs/screenshots/dark-settings.png", "设置");
   await page
     .getByRole("navigation", { name: "主导航" })
     .getByRole("button", { name: "账号", exact: true })
     .click();
-  await capture(".github/assets/dark.png", "账号");
+  await capture("outputs/screenshots/dark.png", "账号");
   await page.setViewportSize({ width: 940, height: 640 });
   await page
     .getByRole("navigation", { name: "主导航" })

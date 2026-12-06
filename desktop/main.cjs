@@ -47,6 +47,7 @@ let mainWindow,
   tickBusy = false;
 let quitGate, apiGateway, applicationIcons;
 let installingUpdate = false;
+let updateCheckController = null;
 let updateController = null;
 let updateRelease = null;
 let updateFile = "";
@@ -164,9 +165,34 @@ function changed() {
   quitGate?.changed();
   if (mainWindow && !mainWindow.isDestroyed())
     mainWindow.webContents.send("wb:changed");
-  if (trayWindow && !trayWindow.isDestroyed())
+  if (trayWindow && !trayWindow.isDestroyed() && trayWindow.isVisible())
     trayWindow.webContents.send("wb:changed");
   updateTray();
+}
+function openExternalUrl(url, timeoutMs = 15000) {
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      reject(new Error("打开系统浏览器超时，请检查默认浏览器设置后重试。"));
+    }, timeoutMs);
+    timer.unref();
+    Promise.resolve(shell.openExternal(url)).then(
+      (value) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 function currentMaterial(panel = false) {
   return windowMaterial({
@@ -433,6 +459,7 @@ async function start() {
     { createSystemVault },
     { NativeCredentials },
     { EditorOAuth },
+    { configureMainProcessFetchHeaders },
   ] = await Promise.all([
     import("./store.mjs"),
     import("./controller.mjs"),
@@ -445,6 +472,7 @@ async function start() {
     import("./platform.mjs"),
     import("./native-credentials.mjs"),
     import("./editor-oauth.mjs"),
+    import("./network.mjs"),
   ]);
   await protocol.handle("workbuddy-switch", async (request) => {
     try {
@@ -466,6 +494,7 @@ async function start() {
   session.defaultSession.setPermissionRequestHandler(
     (_wc, _permission, callback) => callback(false),
   );
+  configureMainProcessFetchHeaders(session.defaultSession);
   const vault = createSystemVault(safeStorage, process.platform, {
     directory: app.getPath("userData"),
   });
@@ -668,8 +697,8 @@ async function start() {
       return target.exclusive(() => target.controller.launch());
     }
     if (logins[provider])
-      return login.openWeb(id, (url) => shell.openExternal(url));
-    return shell.openExternal(ticket.url);
+      return login.openWeb(id, (url) => openExternalUrl(url));
+    return openExternalUrl(ticket.url);
   });
   handle("login-choose-desktop", (id, provider = "workbuddy") => {
     if (!Object.hasOwn(logins, provider)) throw new Error("请选择 WorkBuddy 客户端。");
@@ -780,6 +809,7 @@ async function start() {
           shell.openExternal(workBuddySessionURL(provider, sessionId)),
         ),
       exportAccounts: async () => {
+        const password = string(args[0], 512);
         const result = await dialog.showSaveDialog(mainWindow, {
           title: "导出国际版加密账号备份",
           defaultPath: "WorkBuddy-global.wbsbackup",
@@ -788,22 +818,20 @@ async function start() {
         if (result.canceled || !result.filePath) return false;
         await atomicWrite(
           result.filePath,
-          await target.exportAccounts(string(args[0], 512)),
+          await target.exportAccounts(password),
         );
         return true;
       },
       importAccounts: async () => {
+        const password = string(args[0], 512);
         const result = await dialog.showOpenDialog(mainWindow, {
           title: "导入国际版加密备份",
           properties: ["openFile"],
           filters: [{ name: "加密账号备份", extensions: ["wbsbackup"] }],
         });
-        return result.canceled
-          ? null
-          : target.importAccounts(
-              await readBounded(result.filePaths[0]),
-              string(args[0], 512),
-            );
+        if (result.canceled) return null;
+        const raw = await readBounded(result.filePaths[0]);
+        return store.exclusive(() => target.importAccounts(raw, password));
       },
       exportUsage: async () => {
         const usage = await usageWithApi("workbuddy-global", query(args[0]));
@@ -828,6 +856,8 @@ async function start() {
       },
       traySwitch: async () => {
         const id = string(args[0], 200);
+        if (store.busy || target.busy)
+          throw new Error("已有任务正在执行，请稍候。");
         if (!target.records.some((r) => r.profile.id === id))
           throw new Error("未找到该账号。");
         trayWindow?.hide();
@@ -840,16 +870,25 @@ async function start() {
           cancelId: 0,
         });
         if (answer.response !== 1) return false;
-        await target.switchAccount(id);
+        await store.exclusive(() => target.switchAccount(id));
         return true;
       },
     };
     if (!Object.hasOwn(operations, method))
       throw new Error("此客户端不支持该操作。");
     if (
-      ["snapshot", "sessions", "usage", "backups", "diagnostics"].includes(
-        method,
-      )
+      [
+        "snapshot",
+        "sessions",
+        "usage",
+        "backups",
+        "diagnostics",
+        "exportAccounts",
+        "importAccounts",
+        "exportUsage",
+        "openFolder",
+        "traySwitch",
+      ].includes(method)
     )
       return operations[method]();
     return store.exclusive(operations[method]);
@@ -1077,7 +1116,7 @@ async function start() {
   });
   handle("link", (name) => {
     if (!Object.hasOwn(links, name)) throw new Error("链接无效。");
-    return shell.openExternal(links[name]);
+    return openExternalUrl(links[name]);
   });
   handle("update", checkUpdate, true);
   handle("update-state", () => updateSnapshot(), true);
@@ -1381,8 +1420,16 @@ function publishUpdate(patch) {
   return payload;
 }
 async function checkUpdate() {
+  if (updateCheckController) return updateSnapshot();
+  if (updateController) throw new Error("安装包正在下载，请稍候。");
   const { fetchRelease, isNewer, selectAsset, releaseSources } =
     await updater();
+  const controller = new AbortController();
+  updateCheckController = controller;
+  const previousPhase =
+    updateState.phase === "available" || updateState.phase === "latest" || updateState.phase === "ready"
+      ? updateState.phase
+      : "idle";
   publishUpdate({ phase: "checking", error: "", percent: 0, received: 0 });
   let release;
   try {
@@ -1390,11 +1437,17 @@ async function checkUpdate() {
       request: (url, options) => net.fetch(url, options),
       sources: releaseSources({ mirror: updateMirror() }),
       currentVersion: app.getVersion(),
+      signal: controller.signal,
       timeoutMs: 9000,
     });
   } catch (error) {
+    if (error?.name === "AbortError" || controller.signal.aborted) {
+      return publishUpdate({ phase: previousPhase, error: "" });
+    }
     publishUpdate({ phase: "error", error: safeMessage(error) });
     throw error;
+  } finally {
+    if (updateCheckController === controller) updateCheckController = null;
   }
   updateRelease = release;
   updateFile = "";
@@ -1463,9 +1516,16 @@ async function downloadUpdate() {
   }
 }
 function cancelUpdate() {
-  if (!updateController) return false;
-  updateController.abort();
-  return true;
+  let cancelled = false;
+  if (updateCheckController) {
+    updateCheckController.abort();
+    cancelled = true;
+  }
+  if (updateController) {
+    updateController.abort();
+    cancelled = true;
+  }
+  return cancelled;
 }
 async function revealUpdate() {
   const { updateDirectory } = await updater();
