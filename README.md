@@ -260,6 +260,8 @@ macOS 使用原生背景模糊，Windows 11 22H2 及以上使用 Acrylic，其�
 - [Sliverkiss / workbuddy2api](https://github.com/Sliverkiss/workbuddy2api)：NOTICE 记载的上游原项目。原始地址目前返回 404，仍保留原作者署名与来源记录。
 - [linguo2625469 / workbuddy2api-panel](https://github.com/linguo2625469/workbuddy2api-panel)：协议文档与实现参考。
 
+构建时会将 React、React DOM、Scheduler、Lucide、Electron 和 Chromium 的许可随安装包一并保存在 `app.asar` 的 `renderer/licenses/` 目录。
+
 WorkBuddy、Trae、Qoder 和千问办公的名称与商标归各自权利人所有，本项目与其官方没有隶属关系，也不代表官方背书。
 
 ## 本地开发
