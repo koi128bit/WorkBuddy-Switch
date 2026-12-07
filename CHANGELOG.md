@@ -1,5 +1,11 @@
 # 更新日志
 
+## 2.0.7 · 2026-12-07
+
+- 修复 WorkBuddy 国内版网页授权（`/v2/plugin/auth/state`、`/token`）与已绑定账号 Token 续期（`/v2/plugin/auth/token/refresh`）因 Electron `net.fetch` 自动附加 `Sec-Fetch-Mode: no-cors` 头而被官方网关返回 HTTP 400 / 10001 的问题；现在在主进程统一剥离非渲染进程请求的 `Sec-Fetch-*` 头，恢复网页登录添加账号、积分查询、签到与成长任务。[问题 #15](https://github.com/koi128bit/WorkBuddy-Switch/issues/15)
+- 修复点击部分按钮后进程挂起导致全界面按钮锁死的问题：将「检查更新」与「下载更新」从全局操作锁解耦，支持随时取消（「取消检查」/ 解除「取消下载」禁用），为下载流增加空闲超时与中断清理，并修复国际版弹窗持锁、外链超时和本机 API 测试连接未收敛问题。
+- 清理仓库冗余文档与未使用截图（移除 `design-qa.md`、`THIRD_PARTY_NOTICES.md` 与 10 张未被文档引用的 `.github/assets/` 截图）。
+
 ## 2.0.6 · 2026-12-06
 
 - 修复 WorkBuddy 网页授权过期后重试添加账号的流程；快照账号也可以执行积分相关操作。[#14](https://github.com/koi128bit/WorkBuddy-Switch/pull/14)

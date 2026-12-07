@@ -1,6 +1,6 @@
 {
   "name": "workbuddy-switch",
-  "version": "2.0.6",
+  "version": "2.0.7",
   "description": "Raycast Dark 毛玻璃工作台：WorkBuddy、Trae、Qoder 多账号切换，积分任务、用量图表与本机 OpenAI / Anthropic 兼容 API",
   "author": "koi128bit",
   "license": "SEE LICENSE IN LICENSE",
@@ -60,8 +60,7 @@
       "package.json",
       "LICENSE",
       "LICENSES/**",
-      "NOTICE",
-      "THIRD_PARTY_NOTICES.md"
+      "NOTICE"
     ],
     "asar": true,
     "electronFuses": {

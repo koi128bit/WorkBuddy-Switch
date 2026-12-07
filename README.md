@@ -223,7 +223,7 @@ macOS 使用原生背景模糊，Windows 11 22H2 及以上使用 Acrylic，其�
 | --- | --- |
 | **1.9.6 及以后引入的新增原创代码、文档与素材** | 除另有标注外，适用 WorkBuddy Switch Attribution License 1.0 |
 | **1.9.5 及以前版本、仓库提交 `bfa9b64` 及以前已按 MIT 提供的内容** | 继续适用原有 [MIT 授权](LICENSES/MIT-legacy.txt)，不因换证追溯增加限制；旧文件中的历史部分也保留原授权 |
-| **第三方与单独授权的贡献** | 保留各自原有许可、作者和来源，见 [NOTICE](NOTICE) 与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) |
+| **第三方与单独授权的贡献** | 保留各自原有许可、作者和来源，见 [NOTICE](NOTICE) |
 | **独立实现的同类功能、一般思想与操作方法** | 不因功能相似而纳入本许可证；仍欢迎自愿说明实际参考来源 |
 
 ### 强制署名要求
@@ -260,7 +260,7 @@ macOS 使用原生背景模糊，Windows 11 22H2 及以上使用 Acrylic，其�
 - [Sliverkiss / workbuddy2api](https://github.com/Sliverkiss/workbuddy2api)：NOTICE 记载的上游原项目。原始地址目前返回 404，仍保留原作者署名与来源记录。
 - [linguo2625469 / workbuddy2api-panel](https://github.com/linguo2625469/workbuddy2api-panel)：协议文档与实现参考。
 
-第三方依赖及许可见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。WorkBuddy、Trae、Qoder 和千问办公的名称与商标归各自权利人所有，本项目与其官方没有隶属关系，也不代表官方背书。
+WorkBuddy、Trae、Qoder 和千问办公的名称与商标归各自权利人所有，本项目与其官方没有隶属关系，也不代表官方背书。
 
 ## 本地开发
 
