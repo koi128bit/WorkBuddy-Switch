@@ -38,11 +38,23 @@ work/
 !.env.example
 !.env.*.example
 *.wbsbackup
+accounts.json
 vault.json
 editor-vault.json
 editor-recovery-*.json
+auth.dat
+auth-v2.dat
+auth.v1.dat
+auth-profile-overlays.v1.dat
+Local State
+**/User/globalStorage/storage.json
 settings.json
+api-gateway.json
+qwenwork-api.json
+api-usage.json
+api-usage-daily.json
 rewards-history.json
+task-run.json
 *.info
 *.db
 *.db-wal
