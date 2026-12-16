@@ -1527,3 +1527,56 @@ for (const deferred of [false, true])
       assert.equal(f.store.busy, false);
     },
   );
+
+test("a stale legacy account cannot mask a real switch or receive a rollback", async (t) => {
+  const { store, failLaunch } = await fixture(t);
+  const legacy = store.paths.auth;
+  const current = path.join(store.paths.data, "auth", path.basename(legacy));
+  await fs.writeFile(legacy, auth("b"));
+  await store.captureCurrent();
+  await fs.mkdir(path.dirname(current), { recursive: true });
+  await fs.writeFile(current, auth("a"));
+  assert.equal((await store.active()).id, "a");
+  failLaunch();
+  await assert.rejects(store.switchAccount("b"), /启动失败/);
+  assert.equal(await fs.readFile(current, "utf8"), auth("a"));
+  assert.equal(await store.switchAccount("b"), "b");
+  assert.equal(JSON.parse(await fs.readFile(current, "utf8")).account.uid, "b");
+  assert.equal(await fs.readFile(legacy, "utf8"), auth("b"));
+  assert.equal(store.document("a").id, "a");
+});
+
+test("logout overrides stale credentials and is restored if an explicit switch fails", async (t) => {
+  const { store, failLaunch } = await fixture(t);
+  await store.capture(parseAuth(auth("b")));
+  const current = path.join(store.paths.data, "auth", "workbuddy-desktop.info");
+  const marker = current + ".logged-out";
+  await fs.mkdir(path.dirname(current), { recursive: true });
+  await fs.writeFile(current, auth("a"));
+  await fs.writeFile(marker, "logout");
+  assert.equal(await store.active(), null);
+  failLaunch();
+  await assert.rejects(store.switchAccount("b"), /启动失败/);
+  assert.equal(await fs.readFile(marker, "utf8"), "logout");
+  assert.equal(await fs.readFile(current, "utf8"), auth("a"));
+  await store.switchAccount("b");
+  assert.equal((await store.active()).id, "b");
+  await assert.rejects(fs.stat(marker), { code: "ENOENT" });
+});
+
+test("a first launch that copies the just-written login to the new location also rolls back", async (t) => {
+  const { store, controller } = await fixture(t);
+  const legacy = store.paths.auth;
+  const current = path.join(store.paths.data, "auth", path.basename(legacy));
+  await store.capture(parseAuth(auth("b")));
+  await fs.writeFile(legacy, auth("a"));
+  controller.launch = async () => {
+    await fs.mkdir(path.dirname(current), { recursive: true });
+    await fs.copyFile(legacy, current);
+    await fs.writeFile(current + ".migrated", JSON.stringify({ result: "copied" }));
+    throw new Error("启动失败");
+  };
+  await assert.rejects(store.switchAccount("b"), /启动失败/);
+  assert.equal((await store.active()).id, "a");
+  assert.equal(await fs.readFile(legacy, "utf8"), auth("a"));
+});

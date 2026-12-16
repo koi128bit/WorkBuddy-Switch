@@ -1,5 +1,10 @@
 # 更新日志
 
+## 2.0.8 · 2026-12-16
+
+- [#19 切换后仍停在原账号](https://github.com/koi128bit/WorkBuddy-Switch/issues/19)　自动识别 WorkBuddy 5.13.1 迁移后的登录文件。保存、切换和重启核验使用客户端当前的登录位置。已退出登录时，不再把旧文件中的账号显示为当前账号。旧版客户端仍可使用原目录。
+- [#18 Windows 提示未检测到启动](https://github.com/koi128bit/WorkBuddy-Switch/issues/18)　识别同一安装目录下的启动器和版本子目录中的主程序。启动时等待主进程稳定运行，退出时等待相关进程结束后再写入登录信息。
+
 ## 2.0.7 · 2026-12-07
 
 - 修复 WorkBuddy 国内版网页授权（`/v2/plugin/auth/state`、`/token`）与已绑定账号 Token 续期（`/v2/plugin/auth/token/refresh`）因 Electron `net.fetch` 自动附加 `Sec-Fetch-Mode: no-cors` 头而被官方网关返回 HTTP 400 / 10001 的问题；现在在主进程统一剥离非渲染进程请求的 `Sec-Fetch-*` 头，恢复网页登录添加账号、积分查询、签到与成长任务。[问题 #15](https://github.com/koi128bit/WorkBuddy-Switch/issues/15)

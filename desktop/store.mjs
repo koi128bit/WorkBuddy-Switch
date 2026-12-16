@@ -156,7 +156,9 @@ export class Store {
     return this.settings;
   }
   async active() {
-    const raw = await readOptional(this.paths.auth);
+    const { auth } = this.paths;
+    if (await exists(auth + ".logged-out")) return null;
+    const raw = await readOptional(auth);
     return raw ? this.validateRegion(parseAuth(raw)) : null;
   }
   validateRegion(document) {
@@ -416,25 +418,44 @@ export class Store {
       const priorRecords = structuredClone(this.records);
       if (previous) await this.capture(previous);
       const wasRunning = (await this.controller.status()).running;
-      let wrote = false;
+      let rollback;
       try {
         await this.controller.stop();
-        const beforeWrite = await readOptional(this.paths.auth);
-        if (beforeWrite !== (previous ? previous.raw : null)) {
+        const { auth } = this.paths;
+        const marker = auth + ".logged-out";
+        const logout = await readOptional(marker);
+        const beforeWrite = await readOptional(auth);
+        const current = logout === null ? beforeWrite : null;
+        if (current !== (previous ? previous.raw : null)) {
           // Formatting or refreshed tokens may change during graceful exit.
           // Verify identity and save the latest same-account token before writing.
-          const latest = beforeWrite ? parseAuth(beforeWrite) : null;
+          const latest = current ? this.validateRegion(parseAuth(current)) : null;
           if (latest?.id !== previous?.id)
             throw new Error(
               "WorkBuddy 账号在退出时发生变化，请刷新后重新切换。",
             );
           if (latest) await this.capture(latest);
         }
-        const rollbackData = beforeWrite;
-        this.rollbackData = rollbackData;
-        const merged = mergeAuth(beforeWrite, target.raw);
-        await atomicWrite(this.paths.auth, merged);
-        wrote = true;
+        const merged = mergeAuth(current, target.raw);
+        await atomicWrite(auth, merged);
+        const restore = async (file) => {
+          if (logout !== null) await atomicWrite(file + ".logged-out", logout);
+          if (beforeWrite !== null) await atomicWrite(file, beforeWrite);
+          else await fs.rm(file, { force: true });
+          if (logout === null) await fs.rm(file + ".logged-out", { force: true });
+        };
+        rollback = async () => {
+          await restore(auth);
+          // First launch can migrate the exact bytes we just wrote. Never
+          // overwrite an independently changed login at a different path.
+          const discovered = this.paths.auth;
+          if (discovered !== auth && await exists(discovered + ".migrated") &&
+              (await readOptional(discovered)) === merged)
+            await restore(discovered);
+          if ((await this.active())?.id !== previous?.id)
+            throw new Error("恢复后登录状态不一致。");
+        };
+        if (logout !== null) await fs.unlink(marker);
         if ((await this.active())?.id !== id)
           throw new Error("登录信息写入后身份检查失败。");
         await this.saveRecords(
@@ -457,12 +478,10 @@ export class Store {
         );
         return id;
       } catch (error) {
-        if (wrote) {
+        if (rollback) {
           try {
             await this.controller.stop();
-            if (this.rollbackData !== null)
-              await atomicWrite(this.paths.auth, this.rollbackData);
-            else await fs.rm(this.paths.auth, { force: true });
+            await rollback();
             await this.saveRecords(priorRecords);
             if (wasRunning) await this.controller.launch();
           } catch {
@@ -480,8 +499,6 @@ export class Store {
           }
         }
         throw error;
-      } finally {
-        delete this.rollbackData;
       }
     });
   }

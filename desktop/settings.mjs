@@ -1,5 +1,6 @@
 import path from "node:path";
 import os from "node:os";
+import { statSync } from "node:fs";
 import { workBuddyAuthRoot } from "./platform.mjs";
 import { clientDefinition } from "./client-registry.mjs";
 
@@ -110,6 +111,26 @@ export function validateSettings(value) {
   return result;
 }
 
+function discoverAuth(definition, { platform, home, env }, dataPath) {
+  const configDir = (env.WORKBUDDY_CONFIG_DIR || env.CODEBUDDY_CONFIG_DIR)
+    ?.trim().replace(/^(['"])(.*)\1$/, "$2");
+  const roots = new Set([
+    dataPath,
+    configDir && path.isAbsolute(configDir) ? configDir : null,
+    path.join(home, definition.data),
+  ]);
+  // A migrated client can leave the old login intact even after signing out.
+  // Only fall back when the new location has no state for this edition.
+  for (const root of roots) {
+    if (!root) continue;
+    const file = path.join(root, "auth", definition.authFile);
+    if (["", ".migrated", ".logged-out"].some((suffix) =>
+      statSync(file + suffix, { throwIfNoEntry: false })))
+      return file;
+  }
+  return path.join(workBuddyAuthRoot({ platform, home, env }), definition.authFile);
+}
+
 export function resolvePaths(
   settings,
   {
@@ -120,10 +141,10 @@ export function resolvePaths(
   } = {},
 ) {
   const definition = clientDefinition(provider);
-  const authRoot = workBuddyAuthRoot({ platform, home, env });
   const data = settings.dataPath || path.join(home, definition.data);
   return {
-    auth: settings.authPath || path.join(authRoot, definition.authFile),
+    auth: settings.authPath ||
+      discoverAuth(definition, { platform, home, env }, settings.dataPath),
     data,
     database: path.join(data, "workbuddy.db"),
     projects: path.join(data, "projects"),

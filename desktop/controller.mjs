@@ -16,6 +16,17 @@ import {
 
 const exec = promisify(execFile);
 const packagedCLI = (command) => /[/\\]cli[/\\].*codebuddy/i.test(command);
+const isDesktop = ({ command }) =>
+  !/(?:^|\s)--type(?:=|\s)|[/\\]daemon-app-server-entry\.js(?:["'\s]|$)/i.test(command);
+
+// The Windows launcher hands off to versions/<version>/<brand>-app.exe.
+// Compare the entire installation path so a second copy cannot be stopped.
+function windowsLauncher(file) {
+  return path.win32.normalize(file).toLowerCase().replace(
+    /\\versions\\\d{1,5}\.\d{1,5}\.\d{1,5}(?:\.\d{1,10})?\\([a-z0-9_-]+)-app\.exe$/,
+    "\\$1.exe",
+  );
+}
 const prewarmId = (command) =>
   command.match(
     /codebuddy(?:\.m?js)?["']?\s+--prewarm\s+--prewarm-id(?:=|\s+)(wb-pool-\d+-[a-f0-9]{6})["']?\s*$/i,
@@ -101,7 +112,7 @@ export class WorkBuddyController {
       if (this.platform === "linux")
         return await linuxProcesses(this.definition.linuxNames);
       if (this.platform === "darwin") {
-        const { stdout } = await exec("/bin/ps", ["-axo", "pid=,command="], {
+        const { stdout } = await this.run("/bin/ps", ["-axo", "pid=,command="], {
           timeout: 8000,
           maxBuffer: 4 * 1024 * 1024,
         });
@@ -113,7 +124,7 @@ export class WorkBuddyController {
           })
           .filter(Boolean);
       }
-      const { stdout } = await exec(
+      const { stdout } = await this.run(
         "powershell.exe",
         [
           "-NoProfile",
@@ -148,7 +159,7 @@ export class WorkBuddyController {
     return {
       installed: true,
       executable,
-      running: this.mainProcesses(processes, executable).length > 0,
+      running: this.mainProcesses(processes, executable).some(isDesktop),
     };
   }
   mainProcesses(processes, executable) {
@@ -164,9 +175,10 @@ export class WorkBuddyController {
           !p.command.includes("/Helper") &&
           !packagedCLI(p.command),
       );
+    const launcher = windowsLauncher(executable);
     return processes.filter(
       (p) =>
-        p.executable.toLowerCase() === executable.toLowerCase() &&
+        windowsLauncher(p.executable) === launcher &&
         !packagedCLI(p.command),
     );
   }
@@ -176,15 +188,14 @@ export class WorkBuddyController {
       throw new Error("未找到 WorkBuddy，请在设置中指定安装路径。");
     const processList = await this.processes();
     await this.ensureNoCLI(processList, executable);
-    const active = this.mainProcesses(processList, executable);
-    if (!active.length) return false;
+    const owned = this.mainProcesses(processList, executable);
+    if (!owned.length) return false;
+    const active = owned.filter(isDesktop);
     try {
-      if (this.platform === "darwin")
-        await requestMacQuit(executable, this.run);
-      else if (this.platform === "linux") {
-        for (const item of active.filter(
-          (item) => !/(^|\s)--type(?:=|\s)/.test(item.command),
-        )) {
+      if (this.platform === "darwin") {
+        if (active.length) await requestMacQuit(executable, this.run);
+      } else if (this.platform === "linux") {
+        for (const item of active) {
           try {
             process.kill(item.pid, "SIGTERM");
           } catch (error) {
@@ -193,7 +204,7 @@ export class WorkBuddyController {
         }
       } else
         for (const p of active)
-          await exec("taskkill.exe", ["/PID", String(p.pid)], {
+          await this.run("taskkill.exe", ["/PID", String(p.pid)], {
             windowsHide: true,
             timeout: 8000,
           });
@@ -257,7 +268,9 @@ export class WorkBuddyController {
     });
   }
   async ensureNoCLI(processes, executable) {
-    const root = executable.toLowerCase();
+    const root = this.platform === "win32"
+      ? path.win32.dirname(windowsLauncher(executable)) + "\\"
+      : executable.toLowerCase();
     for (const p of processes) {
       if (
         !p.command.toLowerCase().includes(root) ||
@@ -279,7 +292,7 @@ export class WorkBuddyController {
       throw new Error("未找到 WorkBuddy，请在设置中指定安装路径。");
     if (this.platform === "darwin") {
       try {
-        await exec("/usr/bin/open", ["-a", executable], { timeout: 10000 });
+        await this.run("/usr/bin/open", ["-a", executable], { timeout: 10000 });
       } catch {
         throw new Error("WorkBuddy 启动失败，请检查安装路径。");
       }
@@ -298,9 +311,19 @@ export class WorkBuddyController {
           resolve();
         });
       });
-    await delay(800);
-    if (!(await this.status()).running)
-      throw new Error("未检测到 WorkBuddy 启动，请手动打开客户端。");
+    await this.waitForStartup(executable);
+  }
+  async waitForStartup(executable, timeoutMs = 15000) {
+    const deadline = Date.now() + timeoutMs;
+    let previous = new Set();
+    do {
+      await delay(400);
+      const desktop = this.mainProcesses(await this.processes(), executable)
+        .filter(isDesktop);
+      if (desktop.some(({ pid }) => previous.has(pid))) return;
+      previous = new Set(desktop.map(({ pid }) => pid));
+    } while (Date.now() < deadline);
+    throw new Error("未检测到 WorkBuddy 启动，请检查安装路径并手动打开客户端。");
   }
   async verifyAccount(readActive, id) {
     // Give the official client's restore/refresh watcher time to reconcile.
@@ -310,5 +333,7 @@ export class WorkBuddyController {
       if ((await readActive())?.id !== id)
         throw new Error("客户端没有接受目标账号，登录信息已发生变化。");
     }
+    if (!(await this.status()).running)
+      throw new Error("WorkBuddy 启动后已退出，请检查客户端后重试。");
   }
 }
