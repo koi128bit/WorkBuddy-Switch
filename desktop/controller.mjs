@@ -268,12 +268,17 @@ export class WorkBuddyController {
     });
   }
   async ensureNoCLI(processes, executable) {
-    const root = this.platform === "win32"
-      ? path.win32.dirname(windowsLauncher(executable)) + "\\"
-      : executable.toLowerCase();
+    const windows = this.platform === "win32";
+    const root = windows && /\.exe$/i.test(executable)
+      ? path.win32.dirname(windowsLauncher(executable))
+      : executable;
+    const prefix = windows
+      ? path.win32.join(root, "\\").toLowerCase()
+      : root.toLowerCase();
     for (const p of processes) {
+      const command = windows ? p.command.replaceAll("/", "\\") : p.command;
       if (
-        !p.command.toLowerCase().includes(root) ||
+        !command.toLowerCase().includes(prefix) ||
         !packagedCLI(p.command) ||
         /(^|\s)--serve(\s|$)/.test(p.command)
       )

@@ -58,6 +58,12 @@ test("Windows recognizes only the selected install's legacy or versioned WorkBud
   assert.deepEqual(c.mainProcesses([proc(launcher)], launcher), [proc(launcher)]);
   const cli = proc("node.exe", versioned.replace("WorkBuddy-app.exe", "resources\\cli\\bin\\codebuddy.mjs interactive"));
   await assert.rejects(c.ensureNoCLI([cli], launcher), /终端会话/);
+  await assert.rejects(c.ensureNoCLI([
+    { ...cli, command: cli.command.replaceAll("\\", "/") },
+  ], launcher), /终端会话/);
+  await assert.rejects(c.ensureNoCLI([
+    proc("node.exe", "/fixture/cli/bin/codebuddy interactive"),
+  ], "/fixture"), /终端会话/);
   await c.ensureNoCLI([{ ...cli, command: cli.command.replace("D:", "C:") }], launcher);
 });
 
