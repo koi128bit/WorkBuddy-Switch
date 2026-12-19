@@ -8,6 +8,7 @@ import { promisify } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
 import { clientDefinition } from "./client-registry.mjs";
 import { assertPlatform } from "./platform.mjs";
+import { exists, readBounded } from "./files.mjs";
 import {
   linuxProcesses,
   linuxExecutable,
@@ -31,6 +32,63 @@ const prewarmId = (command) =>
   command.match(
     /codebuddy(?:\.m?js)?["']?\s+--prewarm\s+--prewarm-id(?:=|\s+)(wb-pool-\d+-[a-f0-9]{6})["']?\s*$/i,
   )?.[1];
+
+// WorkBuddy 5.13 reports the identity actually restored by the daemon. Read
+// only recent events from this launch. Never expose log contents to the UI.
+async function restoredIdentity(file, startedAt) {
+  let handle;
+  try {
+    handle = await fs.open(file, "r");
+    const { size } = await handle.stat();
+    const tail = Buffer.alloc(Math.min(size, 512 * 1024));
+    await handle.read(tail, 0, tail.length, size - tail.length);
+    for (const line of tail.toString("utf8").split("\n").reverse()) {
+      if (!line.includes("daemon-server:FirstScreen")) continue;
+      let entry;
+      try {
+        entry = JSON.parse(line);
+      } catch {
+        continue; // The tail can start or end in a partial record.
+      }
+      if (
+        !(Date.parse(entry?.timestamp) >= startedAt) ||
+        !/^daemon-server:FirstScreen(?:-|$)/.test(entry.scope)
+      ) continue;
+      const message = entry.message?.[0];
+      const match = typeof message === "string" &&
+        message.match(/^event=(?:sessionRestored|subject-next#\d+)\s.*?\buid=(\S+)/);
+      if (match) return match[1];
+    }
+  } catch (error) {
+    if (error.code !== "ENOENT")
+      throw new Error("无法读取 WorkBuddy 的登录恢复记录，请检查数据目录权限。");
+  } finally {
+    await handle?.close();
+  }
+  return null;
+}
+
+// If logging is disabled or rotated, the daemon can also confirm a change
+// through its per-endpoint session observation. Ignore previous launches.
+async function observedIdentity(auth, startedAt) {
+  const directory = path.dirname(auth);
+  const prefix = path.basename(auth) + ".";
+  let latest;
+  for (const name of await fs.readdir(directory)) {
+    if (!name.startsWith(prefix) || !name.endsWith(".observation.json")) continue;
+    try {
+      const record = JSON.parse(await readBounded(path.join(directory, name), 65536));
+      if (record?.version === 1 && record.updatedAt >= startedAt &&
+          (!latest || record.updatedAt > latest.updatedAt)) latest = record;
+    } catch {
+      // Optional observation files can be replaced while the daemon starts.
+    }
+  }
+  return latest?.active && latest.identity?.userId
+    ? String(latest.identity.userId)
+    : null;
+}
+
 export class WorkBuddyController {
   constructor(
     settings,
@@ -330,13 +388,33 @@ export class WorkBuddyController {
     } while (Date.now() < deadline);
     throw new Error("未检测到 WorkBuddy 启动，请检查安装路径并手动打开客户端。");
   }
-  async verifyAccount(readActive, id) {
-    // Give the official client's restore/refresh watcher time to reconcile.
-    // A successful file write alone must not be reported as a successful login.
-    for (let attempt = 0; attempt < 12; attempt++) {
+  async verifyAccount(readActive, id, { auth, data, startedAt }) {
+    const authRoot = path.dirname(auth);
+    const modern = path.basename(authRoot) === "auth" &&
+      path.basename(path.dirname(authRoot)) !== "Public" &&
+      path.basename(auth) === this.definition.authFile;
+    const log = path.join(modern ? path.dirname(authRoot) : data, "logs", "daemon.log");
+    const requireRestore = modern && (
+      path.basename(path.dirname(authRoot)) === this.definition.data ||
+      await exists(auth + ".migrated") || await exists(log)
+    );
+    let confirmedAt;
+    const start = Date.now();
+    for (let attempt = 0; ; attempt++) {
       await delay(250);
       if ((await readActive())?.id !== id)
         throw new Error("客户端没有接受目标账号，登录信息已发生变化。");
+      if (attempt % 2 === 0) continue;
+      const restored = await restoredIdentity(log, startedAt) ||
+        (modern && await observedIdentity(auth, startedAt));
+      if (restored && restored !== id)
+        throw new Error("WorkBuddy 恢复了其他账号，请检查登录文件路径并重新保存目标账号。");
+      if (restored) confirmedAt ??= Date.now();
+      const now = Date.now();
+      if (confirmedAt && now - confirmedAt >= 4000) break;
+      if (!confirmedAt && !requireRestore && now - start >= 3000) break;
+      if (!confirmedAt && now - start >= 20000)
+        throw new Error("未能确认 WorkBuddy 恢复了目标账号，请检查客户端登录状态与数据目录。");
     }
     if (!(await this.status()).running)
       throw new Error("WorkBuddy 启动后已退出，请检查客户端后重试。");

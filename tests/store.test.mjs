@@ -1580,3 +1580,64 @@ test("a first launch that copies the just-written login to the new location also
   assert.equal((await store.active()).id, "a");
   assert.equal(await fs.readFile(legacy, "utf8"), auth("a"));
 });
+
+test("5.13.2 switches the live login even when the old default path was saved explicitly", async (t) => {
+  const { store, controller } = await fixture(t);
+  const legacy = store.paths.auth;
+  const live = path.join(store.paths.data, "auth", path.basename(legacy));
+  await store.capture(parseAuth(auth("b")));
+  store.settings.authPath = legacy;
+  await fs.writeFile(legacy, auth("b"));
+  await fs.mkdir(path.dirname(live), { recursive: true });
+  await fs.writeFile(live, auth("a"));
+  await fs.writeFile(live + ".migrated", '{"result":"copied"}');
+  assert.equal((await store.active()).id, "a");
+  const launch = controller.launch;
+  controller.launch = async () => {
+    assert.equal(JSON.parse(await fs.readFile(live, "utf8")).account.uid, "b");
+    await launch();
+  };
+  assert.equal(await store.switchAccount("b"), "b");
+  assert.equal(store.document("a").id, "a");
+  controller.launch = launch;
+  await store.switchAccount("a");
+  assert.equal((await store.active()).id, "a");
+  assert.equal(await fs.readFile(legacy, "utf8"), auth("b"));
+});
+
+test("switch renews expired web credentials before exit and keeps rotated credentials on rollback", async (t) => {
+  const { store, controller, failLaunch } = await fixture(t);
+  await fs.writeFile(store.paths.auth, auth("a"));
+  const doc = JSON.parse(auth("b"));
+  doc.auth.expiresAt = Date.now() - 60000;
+  doc.auth.refreshToken = "old-refresh";
+  await store.capture(parseAuth(JSON.stringify(doc)));
+  let stopped = false;
+  controller.stop = async () => { stopped = true; };
+  store.request = async () => {
+    assert.equal(stopped, false);
+    return Response.json({ code: 0, data: {
+      accessToken: "renewed", refreshToken: "rotated", expiresIn: 3600,
+    } });
+  };
+  failLaunch();
+  await assert.rejects(store.switchAccount("b"), /启动失败/);
+  assert.equal(store.document("b").token, "renewed");
+  assert.equal(store.apiDocument("b").root.auth.refreshToken, "rotated");
+  assert.equal((await store.active()).id, "a");
+  await store.switchAccount("b");
+  assert.equal((await store.active()).token, "renewed");
+});
+
+test("an expired target without usable renewal cannot interrupt the current client", async (t) => {
+  const { store, controller } = await fixture(t);
+  await fs.writeFile(store.paths.auth, auth("a"));
+  const doc = JSON.parse(auth("b"));
+  doc.auth.expiresAt = Date.now() - 60000;
+  await store.capture(parseAuth(JSON.stringify(doc)));
+  let stops = 0;
+  controller.stop = async () => { stops++; };
+  await assert.rejects(store.switchAccount("b"), /过期/);
+  assert.equal(stops, 0);
+  assert.equal((await store.active()).id, "a");
+});

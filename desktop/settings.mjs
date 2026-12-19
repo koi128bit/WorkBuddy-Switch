@@ -111,11 +111,21 @@ export function validateSettings(value) {
   return result;
 }
 
-function discoverAuth(definition, { platform, home, env }, dataPath) {
+function discoverAuth(definition, { platform, home, env }, settings) {
+  const legacy = path.join(workBuddyAuthRoot({ platform, home, env }), definition.authFile);
+  const custom = settings.authPath;
+  // Only the client's former default becomes obsolete after migration.
+  // Leave genuinely custom login files and other editions alone.
+  if (custom) {
+    const normalize = (file) => platform === "win32"
+      ? path.win32.normalize(file).toLowerCase()
+      : path.normalize(file);
+    if (normalize(custom) !== normalize(legacy)) return custom;
+  }
   const configDir = (env.WORKBUDDY_CONFIG_DIR || env.CODEBUDDY_CONFIG_DIR)
     ?.trim().replace(/^(['"])(.*)\1$/, "$2");
   const roots = new Set([
-    dataPath,
+    settings.dataPath,
     configDir && path.isAbsolute(configDir) ? configDir : null,
     path.join(home, definition.data),
   ]);
@@ -128,7 +138,7 @@ function discoverAuth(definition, { platform, home, env }, dataPath) {
       statSync(file + suffix, { throwIfNoEntry: false })))
       return file;
   }
-  return path.join(workBuddyAuthRoot({ platform, home, env }), definition.authFile);
+  return custom || legacy;
 }
 
 export function resolvePaths(
@@ -143,8 +153,7 @@ export function resolvePaths(
   const definition = clientDefinition(provider);
   const data = settings.dataPath || path.join(home, definition.data);
   return {
-    auth: settings.authPath ||
-      discoverAuth(definition, { platform, home, env }, settings.dataPath),
+    auth: discoverAuth(definition, { platform, home, env }, settings),
     data,
     database: path.join(data, "workbuddy.db"),
     projects: path.join(data, "projects"),

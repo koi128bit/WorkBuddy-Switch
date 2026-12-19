@@ -17,13 +17,18 @@ test("WorkBuddy prefers migrated state, including logout, without mixing edition
     const international = resolvePaths({}, global).auth;
     await fs.mkdir(path.dirname(legacy), { recursive: true });
     await fs.writeFile(legacy, "old");
+    assert.equal(resolvePaths({ authPath: legacy }, context).auth, legacy);
     await fs.mkdir(path.dirname(modern), { recursive: true });
     assert.equal(resolvePaths({}, context).auth, legacy);
     for (const suffix of [".migrated", ".logged-out", ""]) {
       await fs.writeFile(modern + suffix, "present");
       assert.equal(resolvePaths({}, context).auth, modern);
       assert.equal(resolvePaths({ dataPath: home }, context).auth, modern);
-      assert.equal(resolvePaths({ authPath: legacy }, context).auth, legacy);
+      assert.equal(resolvePaths({ authPath: legacy }, context).auth, modern);
+      const customFile = path.join(home, "custom.info");
+      assert.equal(resolvePaths({ authPath: customFile }, context).auth, customFile);
+      if (platform === "win32")
+        assert.equal(resolvePaths({ authPath: legacy.toUpperCase() }, context).auth, modern);
       assert.equal(resolvePaths({}, global).auth, international);
       await fs.unlink(modern + suffix);
     }
@@ -92,4 +97,45 @@ test("launch detection waits through a stub exit, a gap and background processes
   assert.equal(states.length, 0);
   c.processes = async () => [];
   await assert.rejects(c.waitForStartup(launcher, 1), /未检测到 WorkBuddy 启动/);
+});
+
+test("5.13.2 rejects a false success when only the file changed, without disclosing the restored UID", async (t) => {
+  const data = await fs.mkdtemp(path.join(os.tmpdir(), "wb-confirm-"));
+  t.after(() => fs.rm(data, { recursive: true }));
+  const auth = path.join(data, "auth", "workbuddy-desktop.info");
+  await fs.mkdir(path.dirname(auth));
+  await fs.mkdir(path.join(data, "logs"));
+  const file = path.join(data, "logs", "daemon.log");
+  const startedAt = Date.now();
+  const entry = (uid, time = startedAt, event = "sessionRestored") => JSON.stringify({
+    timestamp: new Date(time).toISOString(), scope: "daemon-server:FirstScreen-107526",
+    message: [`event=${event} totalMs=32 tsMs=${time} uid=${uid}`],
+  }) + "\n";
+  const c = windows();
+  c.status = async () => ({ running: true });
+  const verify = () => c.verifyAccount(async () => ({ id: "target" }), "target", { data, auth, startedAt });
+  await fs.writeFile(file, entry("target", startedAt - 10000) + entry("private-old-id"));
+  await assert.rejects(verify(), (error) =>
+    /恢复了其他账号/.test(error.message) && !error.message.includes("private-old-id"));
+  await fs.writeFile(file, entry("private-old-id", startedAt - 10000) + "bad log\n" + entry("target"));
+  await verify();
+  await fs.appendFile(file, entry("private-old-id", Date.now(), "subject-next#2"));
+  await assert.rejects(verify(), /恢复了其他账号/);
+});
+
+test("when daemon logs are unavailable a fresh session observation reports a mismatched login", async (t) => {
+  const data = await fs.mkdtemp(path.join(os.tmpdir(), "wb-observe-"));
+  t.after(() => fs.rm(data, { recursive: true }));
+  const auth = path.join(data, "auth", "workbuddy-desktop.info");
+  await fs.mkdir(path.dirname(auth));
+  const startedAt = Date.now();
+  await fs.writeFile(auth + ".migrated", "{}");
+  await fs.writeFile(auth + ".old.observation.json", JSON.stringify({
+    version: 1, updatedAt: startedAt - 1, active: true, identity: { userId: "target" },
+  }));
+  await fs.writeFile(auth + ".current.observation.json", JSON.stringify({
+    version: 1, updatedAt: startedAt, active: true, identity: { userId: "other" },
+  }));
+  await assert.rejects(windows().verifyAccount(async () => ({ id: "target" }), "target",
+    { data, auth, startedAt }), /恢复了其他账号/);
 });

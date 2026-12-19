@@ -409,12 +409,16 @@ export class Store {
         return null;
       // The browser API credential is intentionally separate from the native
       // session (which can contain device-bound encrypted fields).
-      const target = this.document(id);
+      let target = this.document(id);
       if (target.id !== id) throw new Error("目标凭据身份不一致，已停止切换。");
       if (previous?.id === id) {
         await this.controller.launch();
         return;
       }
+      // Renew before closing the source client. A rotated refresh token must
+      // survive even a later launch failure. Native envelopes stay opaque.
+      if (target.token && target.tokenExpiresAt && target.tokenExpiresAt <= Date.now())
+        target = await this.renewAuthorization(id, target);
       const priorRecords = structuredClone(this.records);
       if (previous) await this.capture(previous);
       const wasRunning = (await this.controller.status()).running;
@@ -466,15 +470,20 @@ export class Store {
           ),
         );
         if (this.settings.restartAfterSwitch) {
+          const startedAt = Date.now();
           await this.controller.launch();
-          await this.controller.verifyAccount?.(() => this.active(), id);
+          await this.controller.verifyAccount?.(() => this.active(), id, {
+            ...this.paths, startedAt,
+          });
           if ((await this.active())?.id !== id)
             throw new Error("客户端没有接受目标账号，已恢复原登录信息。");
         }
         this.log(
-          automatic
+          !this.settings.restartAfterSwitch
+            ? "目标账号已写入，请启动 WorkBuddy 确认登录。"
+            : automatic
             ? "当前账号积分已耗尽，已自动切换到有积分的账号。"
-            : "账号已切换，登录信息写入完成。",
+            : "账号已切换，已核对客户端登录状态。",
         );
         return id;
       } catch (error) {
@@ -552,26 +561,26 @@ export class Store {
         )
       )
         throw error;
-      document = await renewAuth(document, this.request);
-      if (document.id !== id)
-        throw new Error("续期凭据身份不一致，已停止操作。");
-      const encrypted = this.encrypt(document.raw);
-      await this.saveRecords(
-        this.records.map((record) =>
-          record.profile.id === id
-            ? {
-                ...record,
-                apiEncrypted: encrypted,
-                ...(record.profile.protectedToken ? {} : {
-                  encrypted,
-                  profile: { ...record.profile, tokenExpiresAt: document.tokenExpiresAt },
-                }),
-              }
-            : record,
-        ),
-      );
+      document = await this.renewAuthorization(id, document);
       return operation(document);
     }
+  }
+  async renewAuthorization(id, previous) {
+    const document = this.validateRegion(await renewAuth(previous, this.request));
+    if (document.id !== id)
+      throw new Error("续期凭据身份不一致，已停止操作。");
+    if (document.tokenExpiresAt && document.tokenExpiresAt <= Date.now())
+      throw new Error("续期后的授权仍已过期，请重新登录目标账号。");
+    const encrypted = this.encrypt(document.raw);
+    await this.saveRecords(this.records.map((record) => {
+      if (record.profile.id !== id) return record;
+      if (this.isDeviceSnapshot(record)) return { ...record, apiEncrypted: encrypted };
+      return {
+        ...record, apiEncrypted: encrypted, encrypted,
+        profile: { ...record.profile, tokenExpiresAt: document.tokenExpiresAt },
+      };
+    }));
+    return document;
   }
   async patchProfile(id, patch) {
     await this.saveRecords(

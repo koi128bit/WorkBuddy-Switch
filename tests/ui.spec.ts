@@ -2147,3 +2147,28 @@ test("screenshots cover the dark workspace and minimum window width", async ({
     ).toBe(true);
   }
 });
+
+test("a migrated WorkBuddy login shows the effective file and clears only the obsolete setting", async ({ page }) => {
+  const live = "/Users/example/.workbuddy/auth/workbuddy-desktop.info";
+  await page.evaluate(async (file) => {
+    const snapshot = window.workbuddyFixture.snapshot;
+    window.workbuddyFixture.snapshot = async () => {
+      const state = await snapshot();
+      state.paths.auth = file;
+      return state;
+    };
+    const state = await snapshot();
+    await window.workbuddy.saveSettings({
+      ...state.settings,
+      authPath: state.paths.auth,
+      executablePath: "/Applications/WorkBuddy.app",
+    });
+  }, live);
+  await page.getByRole("navigation", { name: "主导航" }).getByRole("button", { name: "设置", exact: true }).click();
+  await page.getByRole("button", { name: "连接与路径", exact: true }).click();
+  await expect(page.getByPlaceholder(live)).toHaveValue("");
+  await expect(page.getByText(/WorkBuddy 已迁移登录文件/)).toBeVisible();
+  await page.getByRole("button", { name: "保存路径配置" }).click();
+  await expect.poll(() => page.evaluate(async () => (await window.workbuddy.snapshot()).settings.authPath)).toBe("");
+  expect(await page.evaluate(async () => (await window.workbuddy.snapshot()).settings.executablePath)).toBe("/Applications/WorkBuddy.app");
+});

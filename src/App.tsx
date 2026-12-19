@@ -1948,18 +1948,24 @@ function SettingsPage({
 }) {
   const globalWorkBuddy = state.settings.activeProvider === "workbuddy-global";
   const api = apiFor(globalWorkBuddy ? "workbuddy-global" : "workbuddy");
-  const [tab, setTab] = useState("general"),
-    [paths, setPaths] = useState({
-      authPath: globalWorkBuddy
-        ? state.settings.workbuddyGlobalAuthPath
-        : state.settings.authPath,
-      dataPath: globalWorkBuddy
-        ? state.settings.workbuddyGlobalDataPath
-        : state.settings.dataPath,
-      executablePath: globalWorkBuddy
-        ? state.settings.workbuddyGlobalExecutablePath
-        : state.settings.executablePath,
-    });
+  const savedAuthPath = globalWorkBuddy
+    ? state.settings.workbuddyGlobalAuthPath
+    : state.settings.authPath;
+  const migrated = savedAuthPath && savedAuthPath !== state.paths.auth;
+  const [tab, setTab] = useState("general");
+  const [pathEdits, setPaths] = useState<
+    Partial<Pick<Settings, "authPath" | "dataPath" | "executablePath">>
+  >({});
+  const paths = {
+    authPath: migrated ? "" : savedAuthPath,
+    dataPath: globalWorkBuddy
+      ? state.settings.workbuddyGlobalDataPath
+      : state.settings.dataPath,
+    executablePath: globalWorkBuddy
+      ? state.settings.workbuddyGlobalExecutablePath
+      : state.settings.executablePath,
+    ...pathEdits,
+  };
   const [diagnostic, setDiagnostic] = useState<Diagnostics | null>(null),
     [backups, setBackups] = useState<BackupFile[]>([]),
     [update, setUpdate] = useState(""),
@@ -2347,7 +2353,7 @@ function SettingsPage({
                         value={paths[key]}
                         placeholder={placeholder}
                         onChange={(e) =>
-                          setPaths({ ...paths, [key]: e.target.value })
+                          setPaths({ ...pathEdits, [key]: e.target.value })
                         }
                       />
                       <Button
@@ -2364,7 +2370,11 @@ function SettingsPage({
                         选择
                       </Button>
                     </div>
-                    <small>留空则自动使用默认位置。</small>
+                    <small>
+                      {key === "authPath" && migrated && !paths.authPath
+                        ? "WorkBuddy 已迁移登录文件，当前自动使用新位置。"
+                        : "留空则自动使用默认位置。"}
+                    </small>
                   </label>
                 ))}
                 <div className="path-actions">
