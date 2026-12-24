@@ -1,17 +1,25 @@
+> [!WARNING]
+> **项目已转为闭源，不再进行公开维护**
+>
+> **WorkBuddy Switch** 现已停止开源发布与公开维护，后续版本转为闭源开发。
+> - 本仓库仅作为历史公开版本（截至 `v2.0.9`）的只读归档保留；
+> - 不再发布新的开源版本，不再处理新的 Issue、Pull Request 或功能请求；
+> - 已有公开版本仍受对应历史许可约束：`1.9.6` 起新增原创内容适用 **[WorkBuddy Switch Attribution License 1.0](LICENSE)**，`1.9.5` 及之前版本继续适用原有 [MIT 授权](LICENSES/MIT-legacy.txt)，第三方声明见 [NOTICE](NOTICE)。
+
 <div align="center">
   <img src="assets/icon.png" width="96" height="96" alt="WorkBuddy Switch 猫咪图标" />
   <h1>WorkBuddy Switch</h1>
   <p><strong>把账号、积分、对话和本机 API，放进一个桌面工作台。</strong></p>
   <p>WorkBuddy · Trae · Qoder · 千问办公 ｜ macOS · Windows · Linux</p>
   <p>
-    <a href="https://github.com/koi128bit/WorkBuddy-Switch/releases/latest">下载最新版</a> ·
-    <a href="https://github.com/koi128bit/WorkBuddy-Switch/wiki">使用指南</a> ·
-    <a href="CHANGELOG.md">更新日志</a> ·
-    <a href="https://github.com/koi128bit/WorkBuddy-Switch/issues">反馈问题</a>
+    <a href="https://github.com/koi128bit/WorkBuddy-Switch/releases">历史版本</a> ·
+    <a href="https://github.com/koi128bit/WorkBuddy-Switch/wiki">历史文档</a> ·
+    <a href="CHANGELOG.md">更新日志</a>
   </p>
   <p>
+    <img src="https://img.shields.io/badge/Status-Closed--Source%20%2F%20Unmaintained-b91c1c?style=flat-square" alt="Closed-Source / Unmaintained" />
     <img src="https://img.shields.io/badge/macOS-13%2B-444444?style=flat-square&logo=apple" alt="macOS 13+" />
-    <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-444444?style=flat-square" alt="Windows 10/11 x64" />
+    <img src="https://img.shields.io/badge/Windows-10%2F11%20x64-444444?style=flat-square&logo=linux" alt="Windows 10/11 x64" />
     <img src="https://img.shields.io/badge/Linux-x64%20%2F%20ARM64-444444?style=flat-square&logo=linux" alt="Linux x64 / ARM64" />
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-Attribution%201.0-444444?style=flat-square" alt="WorkBuddy Switch Attribution License 1.0" /></a>
   </p>
@@ -25,11 +33,11 @@
 
 <p align="center"><img src=".github/assets/overview.png" width="1120" alt="总览工作台：积分、Token 趋势、账号分布、任务状态与本机 API，演示数据" /></p>
 
-WorkBuddy Switch 是由 [koi128bit](https://github.com/koi128bit) 维护的独立社区桌面工具。统一的 Raycast Dark 工作台提供账号切换、积分任务、对话续接、用量分析和本机 API 转发，支持四种产品的七个客户端入口。
+WorkBuddy Switch 曾是由 [koi128bit](https://github.com/koi128bit) 维护的独立社区桌面工具（**现已转为闭源并停止公开维护，本仓库仅保留历史公开版本归档**）。统一的 Raycast Dark 工作台提供账号切换、积分任务、对话续接、用量分析和本机 API 转发，支持四种产品的七个客户端入口。
 
-截图均为演示账号与模拟数据。功能以所下载版本的 [发布说明](https://github.com/koi128bit/WorkBuddy-Switch/releases) 为准；官方积分、奖励、模型权限和任务资格以官方服务返回为准。
+截图均为演示账号与模拟数据。功能以所下载历史版本的 [发布说明](https://github.com/koi128bit/WorkBuddy-Switch/releases) 为准；官方积分、奖励、模型权限和任务资格以官方服务返回为准。
 
-[功能概览](#功能概览) · [下载安装](#下载安装) · [快速开始](#快速开始) · [本机 API](#本机-api) · [来源标注与许可](#来源标注与许可) · [本地开发](#本地开发)
+[功能概览](#功能概览) · [下载安装](#下载安装) · [快速开始](#快速开始) · [本机 API](#本机-api) · [来源标注与许可](#来源标注与许可) · [历史归档构建](#历史归档构建)
 
 ## 功能概览
 
@@ -56,7 +64,9 @@ WorkBuddy Switch 是由 [koi128bit](https://github.com/koi128bit) 维护的独�
 
 ## 下载安装
 
-前往 **[GitHub Releases 下载最新版](https://github.com/koi128bit/WorkBuddy-Switch/releases/latest)**，在 Assets 中选择对应系统与架构的文件。每次发布附带 `SHA256SUMS.txt`，可用于校验下载文件。
+> **注意**：本项目已闭源并停止公开维护，Releases 仅保留历史归档版本，不再推送更新。
+
+前往 **[GitHub Releases 历史版本](https://github.com/koi128bit/WorkBuddy-Switch/releases)**，在 Assets 中选择对应系统与架构的文件。每次发布附带 `SHA256SUMS.txt`，可用于校验下载文件。
 
 | 系统 | 推荐文件 | 其他选择 |
 | --- | --- | --- |
@@ -200,7 +210,7 @@ macOS 使用原生背景模糊，Windows 11 22H2 及以上使用 Acrylic，其�
 
 详细边界见 [SECURITY.md](SECURITY.md) 与 [数据、备份与隐私](https://github.com/koi128bit/WorkBuddy-Switch/wiki/数据、备份与隐私)。
 
-## 文档与反馈
+## 历史文档与归档说明
 
 | 文档 | 内容 |
 | --- | --- |
@@ -211,7 +221,7 @@ macOS 使用原生背景模糊，Windows 11 22H2 及以上使用 Acrylic，其�
 | [本机 API 接入](docs/local-api.md) | 接口、模型、OpenCode 配置与兼容范围 |
 | [更新日志](CHANGELOG.md) | 各版本变更 |
 
-反馈问题请到 [Issues](https://github.com/koi128bit/WorkBuddy-Switch/issues)，附应用版本、操作系统、客户端及地区、复现步骤和已脱敏的错误信息。请勿提交账号 Token、API Key、完整凭据或未脱敏的对话记录。
+本项目已转为闭源并停止公开维护，不再受理新的 Issue、Bug 反馈或功能请求；如有公开历史安全记录可参阅 [SECURITY.md](SECURITY.md)。
 
 ## 来源标注与许可
 
@@ -264,7 +274,9 @@ macOS 使用原生背景模糊，Windows 11 22H2 及以上使用 Acrylic，其�
 
 WorkBuddy、Trae、Qoder 和千问办公的名称与商标归各自权利人所有，本项目与其官方没有隶属关系，也不代表官方背书。
 
-## 本地开发
+## 历史归档构建
+
+> 以下仅适用于本仓库已公开的历史源码，本项目现已闭源且不再接受 Pull Request 或贡献。
 
 需要 **Node.js 22.16+**；调试客户端相关功能时，需安装对应官方客户端。测试使用独立目录与模拟凭据。
 
@@ -288,6 +300,6 @@ npm run dist:win         # 在 Windows 构建 x64 安装版与便携版
 npm run dist:linux       # 在 Linux 构建当前架构 AppImage 与 DEB
 ```
 
-[GitHub Actions](https://github.com/koi128bit/WorkBuddy-Switch/actions/workflows/desktop.yml) 在 macOS、Windows、Linux x64 与 Linux ARM64 原生 runner 上测试并打包；版本标签触发 Release 与 SHA-256 清单发布。构建细节见 [本地构建与贡献](https://github.com/koi128bit/WorkBuddy-Switch/wiki/本地构建与贡献)。
+[GitHub Actions](https://github.com/koi128bit/WorkBuddy-Switch/actions/workflows/desktop.yml) 曾用于在 macOS、Windows、Linux x64 与 Linux ARM64 原生 runner 上测试并打包历史版本。构建细节见 [本地构建与贡献](https://github.com/koi128bit/WorkBuddy-Switch/wiki/本地构建与贡献)。
 
-图标透明母版为 `assets/icon-master.png`，macOS 可执行 `npm run icons:mac` 生成图标资源。提交贡献前请完成相关检查；涉及来源、协议或第三方代码时同步保留署名与许可。
+图标透明母版为 `assets/icon-master.png`，macOS 可执行 `npm run icons:mac` 生成图标资源。使用或分发历史代码时请同步保留署名与许可。
